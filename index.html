@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>棒道</title>
+<meta name="description" content="棒人間が路地裏のゴロツキをなぎ倒して進む、横スクロールのベルトアクション。1台で2人協力もできる。">
+<meta name="theme-color" content="#140e26">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="棒道">
+<meta property="og:title" content="棒道（ぼうどう）">
+<meta property="og:image" content="https://zenithextremers.github.io/bodo/icons/icon-512.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="preload" href="fonts/dela.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="cv"></canvas>
+  <div id="pad" hidden></div>
+  <button id="pause" hidden aria-label="一時停止"><i></i></button>
+  <main id="panel"></main>
+</div>
+<div id="safe"></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,376 @@
+import * as D from './data.js';
+import { POSES, stickman, weapon, bun, bottle, motorbike, burst, wallImage, sky, rng, WALL_Y, INK } from './draw.js';
+import { sfx, music } from './audio.js';
+const { MOVES, WEAPONS, ENEMIES, BOSSES, BLOCK, DEPTH } = D;
+const GY = 226, H = 360, rnd = (a = 1, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a), pick = a => a[Math.random() * a.length | 0], clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+
+export const G = { phase: 'title', W: 780, t: 0, players: [], foes: [], items: [], shots: [], fx: [], cam: 0, insetL: 0, insetR: 0, on: {} };
+export const distance = () => Math.max(0, Math.floor((G.far - 120) / 10));
+
+// ---------- はじめ ----------
+export function start({ two, hero = 0, save }) {
+  Object.assign(G, { phase: 'play', two, t: 0, foes: [], items: [], shots: [], fx: [], stop: 0, shake: 0, slow: 0, lock: null, boss: null, bosses: 0, kos: 0, maxCombo: 0, combo: 0, comboT: 0, go: 0, banner: null, blocks: {}, lastBoss: null, over: 0, clearT: 0, dropT: 0, danger: null });
+  const b = save ? save.block : 1; G.cam = (b - 1) * BLOCK; G.far = G.cam + 120; if (save) { G.bosses = save.bosses; G.kos = save.kos; G.maxCombo = save.maxCombo; }
+  G.players = (two ? [0, 1] : [hero]).map((h, i) => {
+    const p = actor({ player: 1, i, hero: h, H: D.HEROES[h], x: G.cam + 120 + i * 40, y: 34 + i * 30, max: D.PLAYER.hp, w: 6.5, scale: 1.04, color: '#fff', skills: {}, rage: 0, step: 0, stepT: 0, runT: 0, holdT: 0, bufA: 0, bufG: 0, chain: 0, chainT: 0, inp: { x: 0, y: 0, a: false, g: false }, pa: false, pg: false });
+    if (save?.ps[i]) { p.skills = save.ps[i].skills; p.max = save.ps[i].max; p.hp = save.ps[i].hp; p.usedGuts = save.ps[i].usedGuts; } return p;
+  });
+  block(b); say(theme(b).name, b > 1 ? b + 'ブロック目' : '右へ進め'); music('play');
+}
+export const saveData = () => ({ v: 1, two: G.two, hero: G.players[0].hero, block: curBlock() + 1, bosses: G.bosses, kos: G.kos, maxCombo: G.maxCombo, ps: G.players.map(p => ({ skills: p.skills, max: p.max, hp: Math.ceil(p.hp), usedGuts: !!p.usedGuts })) });
+const actor = o => ({ x: 0, y: 40, z: 0, vx: 0, vy: 0, vz: 0, dir: 1, st: 0, state: 'free', pose: [...POSES.idle], ph: rnd(6), inv: 0, flash: 0, rot: 0, hp: o.max, scale: 1, w: 6, trail: [], ...o });
+export const curBlock = () => Math.floor((G.cam + G.W * .5) / BLOCK) + 1;
+const theme = n => D.THEMES[block(n).theme];
+
+// ---------- 路地を作る ----------
+function block(n) {
+  if (G.blocks[n]) return G.blocks[n];
+  const prev = G.blocks[n - 1], x0 = (n - 1) * BLOCK, boss = n % D.BOSS_EVERY === 0; let th; do th = Math.random() * D.THEMES.length | 0; while (prev && th === prev.theme);
+  const b = G.blocks[n] = { n, x0, seed: Math.random() * 1e9 | 0, theme: th, rain: Math.random() < .22, waves: [] };
+  if (boss) { let id; do id = pick(D.BOSS_LIST); while (id === G.lastBoss); G.lastBoss = id; b.waves.push({ x: x0 + 230, boss: id, list: n >= 8 ? mob(n, G.two ? 4 : 2) : [] }); }
+  else { const k = D.waveSize(n, G.two); b.waves.push({ x: x0 + 90, list: mob(n, Math.max(2, k - 1)) }, { x: x0 + 660, list: mob(n, k) }); }
+  const ids = ['cone', 'sign', 'bin', 'crate', 'bike', 'sign', 'bin', ...(n > 1 ? ['vend', 'pipe'] : [])];
+  for (let i = 0, k = boss ? 4 : 3 + (Math.random() * 2 | 0); i < k; i++) item(pick(ids), x0 + 200 + (i + rnd(.1, .8)) * (BLOCK - 260) / k, rnd(2, 26));
+  if (n % 2 === 0 || boss) G.items.push({ food: 1, x: x0 + rnd(300, 900), y: rnd(10, 80), z: 0 });
+  delete G.blocks[n - 3]; return b;
+}
+function mob(n, k) {
+  const pool = Object.entries(ENEMIES).filter(([, e]) => e.from <= n), kinds = []; while (kinds.length < Math.min(3, pool.length)) { const e = weighted(pool); if (!kinds.includes(e)) kinds.push(e); } if (!kinds.some(e => e[0] === 'goro' || e[0] === 'chin')) kinds[0] = pool[0];
+  const out = []; let pts = k; while (pts > 0) { const [id, e] = weighted(kinds); out.push(id); pts -= e.pts; } return out;
+}
+const weighted = a => { let r = Math.random() * a.reduce((s, e) => s + e[1].weight, 0); for (const e of a) if ((r -= e[1].weight) < 0) return e; return a[0]; };
+const item = (id, x, y, uses) => { const o = { id, x, y, z: 0, vz: 0, uses: uses ?? WEAPONS[id].uses }; G.items.push(o); return o; };
+function spawn(id, side, isBoss) {
+  const e = (isBoss ? BOSSES : ENEMIES)[id], n = curBlock(), hp = e.hp * D.hpScale(n) * (isBoss && G.two ? 1.55 : 1) * (isBoss ? D.bossEase(G.bosses) : 1);
+  const f = actor({ foe: 1, id, e, boss: isBoss, x: side < 0 ? G.cam - 40 : G.cam + G.W + 40, y: rnd(8, DEPTH - 8), dir: -side, max: hp, color: e.color, scale: e.scale, w: e.w, cool: rnd(.4, 1.4), orbit: rnd(80, 150), oy: rnd(-34, 34), poise: 0, blocks: 0, armed: e.weapon || null, taken: 0, superT: 0, timer: 4 });
+  G.foes.push(f); return f;
+}
+
+// ---------- 見た目の効果 ----------
+const fx = o => G.fx.length < 160 && G.fx.push({ t: 0, life: .3, ...o });
+const SFXT = ['ドカッ', 'バキッ', 'ゴッ', 'ズガッ', 'ドゴォ'];
+function boom(x, y, z, big, word) {
+  fx({ k: 'burst', x, y, z, r: big ? 34 : 16, rot: rnd(6), life: big ? .2 : .12 }); for (let i = 0; i < (big ? 9 : 4); i++) fx({ k: 'spark', x, y, z, vx: rnd(-220, 220), vz: rnd(-40, 240), life: rnd(.2, .4), c: pick(['#fff', '#ffd23b']) });
+  if (big && word !== 0) fx({ k: 'word', x: x + rnd(-14, 14), y, z: z + 34, s: word || pick(SFXT), rot: rnd(-.25, .25), life: .55 });
+}
+const dust = (x, y, n = 5) => { for (let i = 0; i < n; i++) fx({ k: 'dust', x: x + rnd(-12, 12), y, z: 2, vx: rnd(-70, 70), vz: rnd(8, 40), r: rnd(3, 8), life: rnd(.25, .5) }); };
+const debris = (id, x, y, z) => { const c = { cone: '#ff6a2b', sign: '#ffe9a8', bin: '#4d8fb8', pipe: '#c9d3e0', crate: '#f2b51f', bike: '#35c98a', vend: '#e02f3c', bottle: '#6fe0a0' }[id]; for (let i = 0; i < (id === 'vend' ? 22 : 10); i++) fx({ k: 'bit', x, y, z: z + rnd(0, 20), vx: rnd(-200, 200), vz: rnd(60, 280), r: rnd(3, 7), c: i % 4 ? c : '#fff', life: rnd(.5, .9), rot: rnd(6) }); };
+const say = (s, sub) => G.banner = { s, sub, t: 0 };
+const quake = (s, stop) => { G.shake = Math.max(G.shake, s); G.stop = Math.max(G.stop, stop); };
+const set = (a, s) => { a.state = s; a.st = 0; };
+const lvl = (p, id) => p.skills[id] || 0;
+
+// ---------- 当たりとダメージ ----------
+const radius = a => 9 * a.scale + a.w * .5;
+function strike(a, o) {
+  const list = a.player ? G.foes : G.players; let n = 0;
+  for (const t of list) {
+    if (o.once?.has(t) || !hittable(t)) continue; const dx = (t.x - a.x) * a.dir, r = radius(t);
+    if (o.round ? Math.hypot(t.x - a.x, (t.y - a.y) * 1.8) > o.range + r : dx < -14 || dx > o.range + r || Math.abs(t.y - a.y) > (o.wide ? 30 : 20)) continue;
+    if (Math.abs(t.z - a.z) > 62) continue; o.once?.add(t);
+    if (hurt(t, { ...o, from: a, dir: o.round ? Math.sign(t.x - a.x) || 1 : a.dir })) n++;
+  } return n;
+}
+const hittable = t => t.inv <= 0 && !['down', 'out', 'dead', 'getup', 'rage'].includes(t.state) && !(t.state === 'held' && !t.hp);
+function hurt(t, o) {
+  const a = o.from; let dmg = o.dmg;
+  if (t.foe) {
+    if (t.id === 'lid' && !o.breaks && !o.thrown && t.state !== 'hurt' && t.state !== 'held' && t.state !== 'air' && t.state !== 'act' && o.dir === -t.dir && t.blocks < 4) { t.blocks++; t.x += o.dir * 6; t.flash = .05; sfx('block'); fx({ k: 'burst', x: t.x - o.dir * 14, y: t.y, z: 44, r: 10, rot: rnd(6), life: .1 }); return false; }
+    if (t.state === 'ride' || t.state === 'mount') dmg *= .3; if (t.state === 'stun') dmg *= 1.35;
+    t.hp -= dmg; t.flash = .07; G.combo++; G.comboT = 1.8; G.maxCombo = Math.max(G.maxCombo, G.combo);
+    if (a?.player && a.state !== 'rage') a.rage = Math.min(100, a.rage + D.PLAYER.rageHit * (o.big ? 1.6 : 1) * (1 + .4 * lvl(a, 'rage')));
+    const hz = t.z + 40 * t.scale; boom(t.x - o.dir * 6, t.y + 1, hz, o.big); sfx(o.snd || (o.big ? 'big' : 'hit')); quake(o.big ? 5 : 1.5, o.big ? .07 : .028);
+    if (t.hp <= 0) { kill(t, o); return true; }
+    if (t.state === 'ride' || t.state === 'mount') return true; if (t.state === 'held' && !o.up) return true;
+    if (t.id === 'bancho' && t.armed && t.state === 'wind' && o.breaks) { t.armed = null; t.rearm = 10; const w = item('pipe', t.x - o.dir * 10, t.y, 8); w.z = 50; w.vz = 180; w.vx = -o.dir * 40; say('パイプを落とした！', '拾え'); set(t, 'stun'); t.stunT = 1.4; sfx('metal'); return true; }
+    const heavyHit = o.weapon || o.thrown;
+    if (t.id === 'oyakata') { if (heavyHit) { t.hp -= dmg * .35; t.poise = 0; set(t, 'stun'); t.stunT = 1; t.vx = o.dir * 60; if (t.hp <= 0) kill(t, o); } else if ((t.poise += dmg) > 90) { t.poise = 0; set(t, 'hurt'); t.hurtT = .4; } return true; }
+    if (t.boss && t.state !== 'stun') { if (t.superT > 0) return true; t.taken += dmg; if (t.taken > 62) { t.taken = 0; t.superT = 1.6; t.cool = 0; } }
+    if (t.e.armor && !o.big) { if ((t.poise += dmg) < 24) return true; t.poise = 0; }
+    if (o.up) launch(t, o.dir, o.kb * (t.e.armor ? .55 : t.boss ? .7 : 1), o.up * (t.e.armor ? .6 : t.boss ? .75 : 1)); else { set(t, 'hurt'); t.hurtT = .36; t.alt = !t.alt; t.vx = o.dir * o.kb; t.cool = Math.max(t.cool, .5); }
+    t.dir = -o.dir; return true;
+  }
+  // 主人公
+  if (t.state === 'rage') return false;
+  t.hp -= dmg; t.flash = .08; t.inv = .12; t.rage = Math.min(100, t.rage + dmg * D.PLAYER.rageHurt * (1 + .4 * lvl(t, 'rage'))); sfx('hurt'); boom(t.x, t.y + 1, t.z + 42, o.big, 0); quake(o.big ? 6 : 3, .05); G.combo = 0; release(t);
+  if (navigator.vibrate) try { navigator.vibrate(o.big ? 40 : 18); } catch { }
+  if (t.hp <= 0) { if (lvl(t, 'guts') && !t.usedGuts) { t.usedGuts = true; t.hp = t.max / 2; say('土壇場！', t.H.name + 'はまだ立つ'); t.inv = 2; sfx('rage'); return true; } t.hp = 0; drop(t); t.ko = true; launch(t, o.dir, 160, 190); return true; }
+  if (a?.foe && !o.shot && lvl(t, 'elbow') && Math.random() < .3 * lvl(t, 'elbow') && a.hp > 0) { t.dir = Math.sign(a.x - t.x) || 1; t.inv = .4; move(t, 'p2'); return true; }
+  t.chain = t.chainT > 0 ? t.chain + 1 : 1; t.chainT = 1.1;
+  if (o.up || t.chain >= 3 || t.z > 4) { t.chain = 0; drop(t); launch(t, o.dir, o.kb || 150, o.up || 150); } else { set(t, 'hurt'); t.hurtT = .28; t.vx = o.dir * 70; t.alt = !t.alt; } t.dir = -o.dir; return true;
+}
+function launch(t, dir, kb, up) { set(t, 'air'); t.vx = dir * kb; t.vz = up; t.z = Math.max(t.z, 2); t.spin = -(kb / 60 + 2); t.rot = -.3; t.by = null; }
+function kill(t, o) {
+  t.hp = 0; G.kos++; t.ko = true; if (t.hold) t.hold = null; const a = o.from; if (a?.player) { const d = lvl(a, 'drain') * 2; if (d) a.hp = Math.min(a.max, a.hp + d); }
+  for (const p of G.players) if (p.grip === t) release(p);
+  if (t.armed && !t.boss) item(t.armed, t.x, t.y, 4); if (!t.boss && Math.random() < .07) G.items.push({ food: 1, x: t.x, y: t.y, z: 30, vz: 120 });
+  launch(t, o.dir, Math.max(190, o.kb || 0), Math.max(170, o.up || 0));
+  if (t.boss) { const other = G.foes.find(f => f.boss && f !== t && f.hp > 0); if (other) { other.angry = true; other.superT = 1.5; say('相棒を倒された！', '怒りで速くなった'); sfx('boss'); } else { G.slow = 1.1; quake(10, .18); for (const f of G.foes) if (f !== t && f.hp > 0) { f.hp = 0; f.ko = true; launch(f, Math.sign(f.x - t.x) || 1, 200, 200); } } }
+}
+const drop = p => { if (p.item) { const w = item(p.item.id, p.x, p.y, p.item.uses); w.z = 30; w.vz = 60; p.item = null; } };
+const release = p => { if (p.grip) { if (p.grip.state === 'held') { set(p.grip, 'free'); p.grip.cool = .6; } p.grip = null; } };
+
+// ---------- 主人公 ----------
+function move(p, id) {
+  const m = MOVES[id]; set(p, 'move'); p.m = m; p.mid = id; p.done = false; p.once = new Set(); p.trail = []; if (m.step) p.vx = p.dir * m.step; sfx('swish');
+  // 目の前の敵に少し吸い寄せる
+  const t = nearest(p, G.foes, 100, true); if (t) p.vy = clamp((t.y - p.y) * 7, -110, 110); else p.vy = 0;
+}
+function nearest(p, list, r, front) { let b = null, bd = r; for (const t of list) { if (t.hp <= 0 || ['down', 'dead'].includes(t.state)) continue; const dx = t.x - p.x; if (front && dx * p.dir < -10) continue; const d = Math.hypot(dx, (t.y - p.y) * 1.6); if (d < bd) { bd = d; b = t; } } return b; }
+function power(p, m) { return m.dmg * (m.kind === 'punch' ? p.H.punch * (1 + .25 * lvl(p, 'punch')) : m.kind === 'kick' ? p.H.kick * (1 + .25 * lvl(p, 'kick')) : 1); }
+function throwItem(p) {
+  const w = p.item, W = WEAPONS[w.id], k = (1 + .4 * lvl(p, 'throw')) * (1 + .3 * lvl(p, 'strong')); p.item = null; sfx('swish');
+  G.shots.push({ id: w.id, uses: w.uses - 1, x: p.x + p.dir * 18, y: p.y, z: W.heavy ? 62 : 48, vx: p.dir * (w.id === 'vend' ? 330 : 400), vy: p.inp.y * 50, vz: W.heavy ? 70 : 50, dmg: W.thr * k, r: W.w, from: p, hit: new Set(), rot: 0, pierce: !!W.heavy });
+}
+function player(p, dt) {
+  const I = p.inp, S = D.PLAYER; if (I.a && !p.pa) p.bufA = .2; if (I.g && !p.pg) p.bufG = .2; p.holdT = I.a ? p.holdT + dt : 0; const relA = !I.a && p.pa; p.pa = I.a; p.pg = I.g;
+  p.bufA -= dt; p.bufG -= dt; p.chainT -= dt; p.stepT -= dt; let tgt = 'idle', k = 20;
+  const heavy = p.item && WEAPONS[p.item.id].heavy && !lvl(p, 'strong') ? WEAPONS[p.item.id].heavy : 1, sp = S.speed * p.H.speed * (1 + .12 * lvl(p, 'speed')) * heavy, rs = S.run * p.H.speed * (1 + .12 * lvl(p, 'speed')) * heavy;
+  if (I.a && I.g && p.rage >= 100 && ['free', 'move', 'hold', 'hurt', 'charge', 'help'].includes(p.state)) { release(p); set(p, 'rage'); p.rage = 0; p.tick = 0; p.bufA = p.bufG = 0; sfx('rage'); say('大暴れ', null); quake(6, .12); dust(p.x, p.y, 12); }
+  const grabIn = p.bufG > 0 && !(I.a && I.g), atkIn = p.bufA > 0;
+  switch (p.state) {
+    case 'free': {
+      const mag = Math.hypot(I.x, I.y), run = Math.abs(I.x) > .75; p.runT = run && Math.sign(I.x) === p.dir ? p.runT + dt : 0; const running = p.runT > .42, s = running ? rs : sp;
+      p.vx = I.x * s; p.vy = I.y * sp * .72; if (Math.abs(I.x) > .15) p.dir = Math.sign(I.x);
+      tgt = mag > .12 ? (running ? 'run' : 'walk') : p.hp < p.max * .25 && !p.item ? 'tired' : 'idle'; if (p.item) tgt = [tgt, WEAPONS[p.item.id].heavy ? 'lift' : 'carry'];
+      if (running && Math.random() < .2) dust(p.x - p.dir * 8, p.y, 1);
+      if (atkIn) {
+        p.bufA = 0; if (Math.abs(I.x) < .3) { const t = nearest(p, G.foes, 74); if (t) p.dir = Math.sign(t.x - p.x) || p.dir; }
+        if (p.item) { if (WEAPONS[p.item.id].throwOnly) { set(p, 'throw'); p.done = false; } else move(p, 'swing'); }
+        else if (running) { move(p, 'fly'); p.vx = p.dir * 310 * (1 + .25 * lvl(p, 'fly')); p.vy = 0; p.vz = 165; p.z = 1; }
+        else { if (p.stepT <= 0) p.step = 0; combo(p); }
+      } else if (grabIn) { p.bufG = 0; grab(p); }
+      break;
+    }
+    case 'move': {
+      const m = p.m, fly = p.mid === 'fly'; tgt = p.st < m.hit * .8 ? m.wind : m.pose; k = p.st < m.hit * .8 ? 34 : 46; if (p.st > m.next && !fly) { tgt = 'idle'; k = 14; }
+      if (!fly) { p.vx *= Math.exp(-9 * dt); p.vy *= Math.exp(-9 * dt); }
+      const active = p.st >= m.hit && p.st < m.hit + (fly ? .45 : .07);
+      if (active) {
+        const w = p.mid === 'swing' && p.item ? WEAPONS[p.item.id] : null; let o = { ...m, dmg: w ? w.swing * (1 + .3 * lvl(p, 'strong')) : power(p, m) * (fly ? 1 + .4 * lvl(p, 'fly') : 1), range: w ? w.range : m.range, once: p.once, weapon: !!w, snd: w ? 'metal' : 0 };
+        if (p.mid === 'p4' && lvl(p, 'upper')) { o.kb = 30; o.up = 0; } if (p.mid === 'knee') { if (!p.done && p.grip) { p.done = true; hurt(p.grip, { ...o, from: p, dir: p.dir }); } }
+        else {
+          const n = strike(p, o); if (n && !p.done) {
+            p.done = true; if (w && --p.item.uses <= 0) { debris(p.item.id, p.x + p.dir * 40, p.y, 40); sfx('crash'); p.item = null; }
+            if ((p.mid === 'p4' && !lvl(p, 'upper') || p.mid === 'upper') && lvl(p, 'wave')) { fx({ k: 'ring', x: p.x, y: p.y, r: 60 + 30 * lvl(p, 'wave'), life: .35 }); strike(p, { round: 1, range: 60 + 30 * lvl(p, 'wave'), dmg: 8 * lvl(p, 'wave'), kb: 200, up: 130, once: p.once, breaks: 1 }); }
+            if (fly && !lvl(p, 'fly')) p.vx *= .45;
+          }
+        }
+      }
+      if (fly) { if (p.z <= 0 && p.st > .12) { dust(p.x, p.y, 6); p.vx = 0; p.runT = 0; set(p, 'land'); } break; }
+      if (p.mid === 'knee') { if (p.st > m.next) { if (p.grip && p.grip.hp > 0) { if (++p.knees >= 3) { const t = p.grip; p.grip = null; hurt(t, { dmg: 6, kb: 220, up: 170, big: 1, from: p, dir: p.dir }); set(p, 'free'); } else set(p, 'hold'); } else { p.grip = null; set(p, 'free'); } } break; }
+      if (p.st > m.next && atkIn && !p.item) { p.bufA = 0; if (Math.abs(I.x) > .3) p.dir = Math.sign(I.x); else { const t = nearest(p, G.foes, 74); if (t) p.dir = Math.sign(t.x - p.x) || p.dir; } combo(p); break; }
+      if (p.st > m.next && grabIn) { p.bufG = 0; set(p, 'free'); grab(p); break; }
+      if (p.st > m.next && p.holdT > .3 && !p.item) { set(p, 'charge'); break; }
+      if (p.st >= m.dur) { set(p, 'free'); p.stepT = .4; p.runT = 0; } break;
+    }
+    case 'charge': tgt = 'roundW'; p.vx = I.x * 30; p.vy = I.y * 40; if (Math.abs(I.x) > .3) p.dir = Math.sign(I.x); if (Math.random() < .3) fx({ k: 'spark', x: p.x + rnd(-20, 20), y: p.y, z: rnd(0, 20), vx: 0, vz: 120, c: p.H.color, life: .3, float: 1 }); if (!I.a) { if (p.st > .12) { move(p, 'charge'); p.step = 0; } else set(p, 'free'); } break;
+    case 'land': tgt = 'crouch'; k = 30; p.vx = p.vy = 0; if (p.st > .12) set(p, 'free'); break;
+    case 'throw': tgt = p.st < .14 ? 'throwW' : 'throw'; k = 34; p.vx *= .85; p.vy *= .85; if (p.st > .16 && !p.done) { p.done = true; if (p.grip) toss(p); else if (p.item) throwItem(p); } if (p.st > .4) { set(p, 'free'); p.runT = 0; } break;
+    case 'hold': {
+      tgt = 'hold'; const t = p.grip; p.vx = I.x * 46; p.vy = I.y * 34; if (!t || t.hp <= 0 || t.state !== 'held') { p.grip = null; set(p, 'free'); break; }
+      p.gripT -= dt; if (p.gripT <= 0) { release(p); t.vx = p.dir * 120; set(p, 'free'); break; }
+      if (atkIn) { p.bufA = 0; move(p, 'knee'); } else if (grabIn) { p.bufG = 0; if (Math.abs(I.x) > .3) p.dir = Math.sign(I.x); set(p, 'throw'); p.done = false; } break;
+    }
+    case 'grabmiss': tgt = 'hold'; k = 34; p.vx *= .8; p.vy *= .8; if (p.st > .22) set(p, 'free'); break;
+    case 'pick': tgt = 'crouch'; k = 30; p.vx = p.vy = 0; if (p.st > (p.item && WEAPONS[p.item.id].heavy ? .28 : .12)) set(p, 'free'); break;
+    case 'help': { tgt = 'help'; p.vx = p.vy = 0; const q = p.mate; if (!I.g || !q || q.state !== 'out') { p.mate = null; set(p, 'free'); break; } q.revive = (q.revive || 0) + dt / S.reviveTime; if (q.revive >= 1) { q.hp = q.max * .4; q.revive = 0; q.ko = false; q.inv = 2; set(q, 'getup'); sfx('heal'); p.mate = null; set(p, 'free'); } break; }
+    case 'rage': {
+      p.inv = .2; p.vx = I.x * 150; p.vy = I.y * 90; p.dir = Math.floor(p.st / .09) % 2 ? 1 : -1; tgt = Math.floor(p.st / .18) % 2 ? 'round' : 'cross'; k = 50; p.trail.length = 0;
+      if (p.st > p.tick * D.RAGE.dur / D.RAGE.hits + .05 && p.tick < D.RAGE.hits) { p.tick++; const last = p.tick === D.RAGE.hits; fx({ k: 'ring', x: p.x, y: p.y, r: D.RAGE.range, life: .25, c: p.H.color }); strike(p, { round: 1, range: D.RAGE.range, dmg: D.RAGE.dmg * (last ? 2 : 1) * (1 + .12 * (lvl(p, 'punch') + lvl(p, 'kick'))), kb: last ? 340 : 20, up: last ? 230 : 0, big: last, breaks: 1 }); }
+      if (p.st > D.RAGE.dur) { set(p, 'free'); p.inv = .6; } break;
+    }
+    case 'hurt': tgt = p.alt ? 'hurt' : 'hurt2'; k = 34; p.vx *= Math.exp(-7 * dt); p.vy = 0; if (p.st > p.hurtT) set(p, 'free'); break;
+    default: tgt = common(p, dt); k = 16;
+  }
+  if (relA && p.state === 'free') p.holdT = 0;
+  physics(p, dt); p.x = clamp(p.x, G.cam + 16 + G.insetL * .5, G.cam + G.W - 16 - G.insetR * .5); animate(p, tgt, k, dt);
+  if (p.grip && p.grip.state === 'held') { const t = p.grip; t.x = p.x + p.dir * 24; t.y = p.y - .5; t.z = p.z; t.dir = -p.dir; }
+  for (const w of G.items) if (w.food && w.z <= 0 && p.hp > 0 && p.hp < p.max && Math.abs(w.x - p.x) < 22 && Math.abs(w.y - p.y) < 16) { w.gone = 1; p.hp = Math.min(p.max, p.hp + 30); sfx('heal'); fx({ k: 'num', x: p.x, y: p.y, z: 96, s: '+30', c: '#8dffb0', life: .8 }); }
+}
+function combo(p) { const seq = lvl(p, 'upper') ? ['p1', 'p2', 'p3', 'p4', 'upper'] : ['p1', 'p2', 'p3', 'p4']; move(p, seq[p.step % seq.length]); p.step = (p.step + 1) % seq.length; p.stepT = 9; }
+function grab(p) {
+  if (p.item) { set(p, 'throw'); p.done = false; return; }
+  const q = G.players.find(q => q !== p && q.state === 'out' && Math.hypot(q.x - p.x, q.y - p.y) < 46); if (q) { p.mate = q; p.dir = Math.sign(q.x - p.x) || 1; set(p, 'help'); return; }
+  let f = null, fd = 50, w = null, wd = 46;
+  for (const t of G.foes) { if (!hittable(t) || !['free', 'wind', 'hurt', 'stun', 'act'].includes(t.state) || t.superT > 0) continue; if (t.id === 'oyakata' || (t.e.noGrab && t.hp > t.max * .45) || (t.boss && !['hurt', 'stun'].includes(t.state))) continue; const dx = (t.x - p.x) * p.dir, d = Math.hypot(dx, (t.y - p.y) * 1.6) + (dx < 0 ? 14 : 0); if (d < fd) { fd = d; f = t; } }
+  for (const t of G.items) { if (t.food || t.z > 12) continue; const d = Math.hypot(t.x - p.x, (t.y - p.y) * 1.1); if (d < wd + WEAPONS[t.id].w * .4) { wd = d; w = t; } }
+  if (f && (!w || fd < wd + 8)) { p.dir = Math.sign(f.x - p.x) || p.dir; p.grip = f; p.gripT = 2.6; p.knees = 0; set(f, 'held'); f.vx = f.vy = 0; set(p, 'hold'); sfx('grab'); }
+  else if (w) { w.gone = 1; p.item = { id: w.id, uses: w.uses + (w.own ? 0 : 2 * lvl(p, 'smith') * (WEAPONS[w.id].throwOnly ? 0 : 1)) }; w.own = 1; set(p, 'pick'); sfx('pick'); }
+  else { set(p, 'grabmiss'); p.vx = p.dir * 90; sfx('swish'); }
+}
+function toss(p) { const t = p.grip; p.grip = null; if (!t || t.hp <= 0) return; t.x = p.x + p.dir * 26; launch(t, p.dir, 370, 130); t.z = 44; t.vy = p.inp.y * 70; t.tossed = p; t.hit = new Set([t]); sfx('swish'); }
+
+// ---------- 共通の動き ----------
+function common(a, dt) {
+  switch (a.state) {
+    case 'air':
+      a.rot = clamp(a.rot + a.spin * dt, -1.75, 0);
+      if (a.tossed) for (const f of G.foes) if (!a.hit.has(f) && hittable(f) && Math.abs(f.x - a.x) < 28 && Math.abs(f.y - a.y) < 24) { a.hit.add(f); hurt(f, { dmg: 13 * (1 + .4 * lvl(a.tossed, 'throw')), kb: 190, up: 140, big: 1, from: a.tossed, dir: Math.sign(a.vx) || 1, thrown: 1, breaks: 1 }); }
+      if (a.z <= 0 && a.vz <= 0) {
+        dust(a.x, a.y, 8); sfx('down'); const by = a.tossed; a.tossed = null; set(a, 'down'); a.rot = -Math.PI / 2; a.vy = 0;
+        if (by && a.hp > 0) { const d = 14 * (1 + .4 * lvl(by, 'throw')); a.hp -= d; quake(4, .04); if (a.hp <= 0) { a.hp = 0; a.ko = true; G.kos++; if (a.armed && !a.boss) item(a.armed, a.x, a.y, 4); const h = lvl(by, 'drain') * 2; by.hp = Math.min(by.max, by.hp + h); if (a.boss) { const o = { from: by, dir: -a.dir, kb: 100, up: 120 }; G.kos--; kill(a, o); } } }
+      } return 'air';
+    case 'down': a.vx *= Math.exp(-6 * dt); if (a.ko) { if (a.player) { if (a.st > .3) { set(a, 'out'); a.revive = 0; } } else if (a.st > .7) a.gone = 1; } else if (a.st > (a.player ? .35 : a.boss ? .5 : .75)) { set(a, 'getup'); a.rot = 0; a.pose = [...POSES.crouch]; } return 'down';
+    case 'getup': a.vx = a.vy = 0; a.rot = 0; if (a.st > .28) { set(a, 'free'); a.inv = a.player ? .9 : .25; a.runT = 0; if (a.foe) a.cool = Math.max(a.cool, .5); } return 'crouch';
+    case 'out': a.vx = a.vy = 0; a.rot = -Math.PI / 2; return 'down';
+    case 'held': a.vx = a.vy = 0; return a.flash > 0 ? 'hurt2' : 'held';
+    case 'stun': a.vx *= Math.exp(-5 * dt); a.vy = 0; if (a.st > a.stunT) { set(a, 'free'); a.cool = .5; } return 'tired';
+  } return 'idle';
+}
+function physics(a, dt) {
+  a.x += a.vx * dt; a.y = clamp(a.y + a.vy * dt, 0, DEPTH); if (a.z > 0 || a.vz > 0) { a.z += a.vz * dt; a.vz -= (a.mid === 'fly' && a.state === 'move' ? 560 : 780) * dt; if (a.z <= 0) { a.z = 0; a.vz = Math.min(0, a.vz); if (a.state !== 'air') a.vz = 0; } }
+  a.inv -= dt; a.flash -= dt; a.st += dt;
+}
+const tmp = [];
+function animate(a, t, k, dt) {
+  let carry = null; if (Array.isArray(t)) { carry = t[1]; t = t[0]; } let P = POSES[t]; a.ph += dt * (t === 'run' ? 15 : t === 'walk' ? 10.5 * Math.max(.5, Math.hypot(a.vx, a.vy) / 110) : 3.4);
+  if (t === 'walk' || t === 'run') { const s = Math.sin(a.ph), c = Math.cos(a.ph), A = t === 'run' ? 50 : 34, q = t === 'run' ? 60 : 32, a1 = 10 + A * s, a2 = 10 - A * s; P = [t === 'run' ? 24 : 12, 20 - 40 * s, 95 - 30 * s, 20 + 40 * s, 95 + 30 * s, a1, a1 - 12 - q * Math.max(0, c), a2, a2 - 12 - q * Math.max(0, -c), -2 + Math.abs(s) * -3]; k = 26; }
+  for (let i = 0; i < 10; i++)tmp[i] = P[i]; if (t === 'idle' || t === 'block' || t === 'tired') { const s = Math.sin(a.ph); tmp[9] += s * 1.6; tmp[1] += s * 6; tmp[3] -= s * 6; tmp[0] += s * 2; }
+  if (carry) { const C = POSES[carry]; for (let i = 1; i < 5; i++)tmp[i] = C[i]; }
+  const f = 1 - Math.exp(-k * dt); for (let i = 0; i < 10; i++)a.pose[i] += (tmp[i] - a.pose[i]) * f;
+}
+
+// ---------- 敵 ----------
+const alive = () => G.players.filter(p => p.hp > 0);
+function foe(f, dt) {
+  const e = f.e, n = curBlock(), ang = f.angry ? 1 : 0, sp = e.speed * (1 + ang * .4), dmg = e.dmg * D.dmgScale(n) * (f.boss ? D.bossEase(G.bosses) : 1) * (1 + ang * .25) * (f.id === 'bancho' && !f.armed ? .7 : 1), reach = f.id === 'bancho' && !f.armed ? 44 : e.reach; let tgt = 'idle', k = 16;
+  f.cool -= dt; f.superT -= dt; if (f.st > 1 && f.state === 'free') f.taken = Math.max(0, f.taken - 20 * dt); if (f.rearm && (f.rearm -= dt) <= 0) { f.rearm = 0; f.armed = 'pipe'; sfx('pick'); }
+  const ps = alive(); let t = f.target; if (!t || t.hp <= 0 || Math.random() < .006) t = f.target = ps.sort((a, b) => Math.hypot(a.x - f.x, a.y - f.y) - Math.hypot(b.x - f.x, b.y - f.y))[0];
+  switch (f.state) {
+    case 'free': {
+      if (!t) { f.vx = f.vy = 0; tgt = 'win'; break; } const dx = t.x - f.x, dy = t.y - f.y, ad = Math.abs(dx); f.dir = Math.sign(dx) || 1;
+      if (f.boss && special(f, t, dt)) break;
+      const busy = G.foes.filter(o => o !== f && (o.state === 'wind' || o.state === 'act' || o.token)).length, max = (G.two ? 3 : 1) + (n > 5 ? 1 : 0) + (n > 13 ? 1 : 0); f.token = f.cool <= 0 && (f.boss || busy < max) && !(t.state === 'down' || t.state === 'getup');
+      let gx, gy; if (e.ranged) { gx = t.x - f.dir * 170; gy = t.y; } else if (f.token) { gx = t.x - f.dir * (reach - 10); gy = t.y; } else { const side = f.id === 'twinA' ? -1 : f.id === 'twinB' ? 1 : -f.dir; gx = t.x + side * f.orbit; gy = clamp(t.y + f.oy + Math.sin(G.t * .9 + f.orbit) * 16, 4, DEPTH - 4); }
+      gx = clamp(gx, G.cam + 24, G.cam + G.W - 24); const mx = gx - f.x, my = gy - f.y, d = Math.hypot(mx, my), s = f.token ? sp : sp * .7; if (d > 5) { f.vx = mx / d * s; f.vy = my / d * s * .8; tgt = 'walk'; } else { f.vx = f.vy = 0; tgt = f.id === 'lid' ? 'block' : 'idle'; }
+      const onScreen = f.x > G.cam + 10 && f.x < G.cam + G.W - 10;
+      if (f.token && onScreen && Math.abs(dy) < (e.ranged ? 12 : 11) && ad < reach + (e.lunge ? 34 : 4) && (!e.ranged || ad > 60)) { set(f, 'wind'); f.vx = f.vy = 0; f.atk = 'hit'; f.wait = e.wind * (1 - ang * .3); f.left = f.id === 'bancho' && f.armed ? 2 : f.id.startsWith('twin') ? 1 : 0; sfx('warn'); }
+      if (f.armed) tgt = [tgt, 'carry']; break;
+    }
+    case 'wind': f.vx *= .8; f.vy = 0; tgt = f.atk === 'stomp' ? 'stomp' : f.atk === 'dash' ? 'crouch' : f.armed || e.ranged ? 'swingW' : e.armor ? 'throwW' : 'crossW'; k = 15; if (f.st > f.wait) { set(f, 'act'); f.done = false; f.trail = []; f.once = new Set(); if (f.atk === 'dash') { f.vx = f.dir * 420; sfx('swish'); } else f.vx = f.dir * (e.lunge || (f.boss ? 110 : 50)); } break;
+    case 'act':
+      if (f.atk === 'stomp') { tgt = 'crouch'; k = 40; f.vx = 0; if (!f.done && f.st > .07) { f.done = true; sfx('crash'); quake(9, .06); dust(f.x, f.y, 16); fx({ k: 'ring', x: f.x, y: f.y, r: 112, life: .4 }); for (const p of G.players) if (hittable(p) && p.z < 14 && Math.hypot(p.x - f.x, (p.y - f.y) * 1.8) < 118) hurt(p, { dmg, kb: 190, up: 220, big: 1, from: f, dir: Math.sign(p.x - f.x) || 1 }); } if (f.st > .6) end(f); break; }
+      if (f.atk === 'dash') { tgt = 'fly'; k = 40; strike(f, { range: 34, dmg, kb: 220, up: 160, once: f.once, big: 1 }); if (f.st > .42) { f.vx = 0; end(f); } break; }
+      tgt = f.armed || e.ranged ? 'swing' : e.armor ? 'throw' : f.left ? 'cross' : 'kick'; k = 40; f.vx *= Math.exp(-7 * dt);
+      if (e.ranged) { if (!f.done && f.st > .08 && t) { f.done = true; const d = Math.abs(t.x - f.x), T = .62; G.shots.push({ bottle: 1, x: f.x + f.dir * 14, y: f.y, z: 58, vx: f.dir * d / T, vy: 0, vz: 780 * T / 2 - 34 / T, dmg, r: 12, from: f, hit: new Set(), rot: 0 }); sfx('swish'); } }
+      else if (f.st > .05 && f.st < .16) strike(f, { range: reach, dmg, kb: e.armor || f.left === 0 && f.boss ? 230 : 90, up: e.armor || f.left === 0 && f.boss ? 160 : 0, big: e.armor || f.boss && f.left === 0, once: f.once, wide: f.boss });
+      if (f.st > .34) { if (f.left > 0) { f.left--; set(f, 'wind'); f.wait = .24; if (t) f.dir = Math.sign(t.x - f.x) || f.dir; } else end(f); } break;
+    case 'hurt': tgt = f.alt ? 'hurt' : 'hurt2'; k = 34; f.vx *= Math.exp(-8 * dt); f.vy = 0; if (f.st > f.hurtT) set(f, 'free'); break;
+    case 'mount': { tgt = 'ride'; const edge = f.side < 0 ? G.cam + 44 : G.cam + G.W - 44; f.vy = 0; if (Math.abs(f.x - edge) > 8 && f.st < 3) { f.dir = Math.sign(edge - f.x); f.vx = f.dir * 260; f.aim = 0; } else { f.vx = 0; f.dir = -f.side; f.aim += dt; if (t && f.aim < .55) f.vy = clamp((t.y - f.y) * 5, -90, 90); if (f.aim >= 1) { set(f, 'ride'); f.once = new Set(); sfx('engine'); } } break; }
+    case 'ride': tgt = 'ride'; f.vx = f.dir * 540; f.vy = 0; if (Math.random() < .6) dust(f.x - f.dir * 30, f.y, 1); strike(f, { range: 46, dmg: dmg * 1.25, kb: 260, up: 230, big: 1, once: f.once, wide: 0 });
+      if (f.dir > 0 ? f.x > G.cam + G.W - 46 : f.x < G.cam + 46) { f.vx = 0; if (!f.once.size) { sfx('crash'); quake(12, .1); boom(f.x + f.dir * 20, f.y, 40, 1, 'ガッシャーン'); debris('pipe', f.x, f.y, 20); f.vx = -f.dir * 130; set(f, 'stun'); f.stunT = 2.6; f.timer = 7; f.taken = 0; f.superT = 0; } else if (--f.runs > 0) { f.side = f.dir; set(f, 'mount'); f.aim = 0; } else { f.timer = 6; set(f, 'free'); f.cool = .8; } } break;
+    default: tgt = common(f, dt);
+  }
+  if (f.state !== 'free') f.token = false;
+  for (const o of G.foes) if (o !== f && o.state !== 'held' && f.state === 'free' && o.hp > 0) { const dx = f.x - o.x, dy = f.y - o.y; if (Math.abs(dx) < 26 && Math.abs(dy) < 14) { f.x += (Math.sign(dx) || 1) * 34 * dt; f.y += (Math.sign(dy) || 1) * 26 * dt; } }
+  physics(f, dt); if (f.boss || f.state === 'air' || f.state === 'hurt') { const a = G.cam + 22, b = G.cam + G.W - 22; if (f.state === 'air' && (f.x < a || f.x > b) && Math.abs(f.vx) > 100) { f.vx *= -.4; quake(3, .02); sfx('down'); } if (G.lock) f.x = clamp(f.x, a, b); } animate(f, tgt, k, dt);
+}
+const end = f => { set(f, 'free'); f.cool = f.e.cool * rnd(.8, 1.3) * (f.angry ? .65 : 1) * Math.max(.6, 1 - curBlock() * .015); f.orbit = rnd(80, 150); f.oy = rnd(-34, 34); };
+function special(f, t, dt) {
+  f.timer -= dt; if (f.timer > 0) return false;
+  if (f.id === 'bike') { f.side = t.x < G.cam + G.W / 2 ? 1 : -1; f.runs = 3; f.aim = 0; set(f, 'mount'); sfx('engine'); return true; }
+  if (f.id === 'oyakata' && Math.hypot(t.x - f.x, (t.y - f.y) * 1.8) < 105) { f.timer = rnd(5, 7); set(f, 'wind'); f.atk = 'stomp'; f.wait = .95; sfx('warn'); return true; }
+  if ((f.id === 'twinA' || f.id === 'twinB') && Math.abs(t.y - f.y) < 12 && Math.abs(t.x - f.x) < 200 && Math.abs(t.x - f.x) > 70) { f.timer = rnd(4, 6); set(f, 'wind'); f.atk = 'dash'; f.wait = .55; f.vx = f.vy = 0; sfx('warn'); return true; }
+  return false;
+}
+
+// ---------- 飛んでいる物と、置いてある物 ----------
+function shots(dt) {
+  for (const s of G.shots) {
+    s.x += s.vx * dt; s.y = clamp(s.y + s.vy * dt, 0, DEPTH); s.z += s.vz * dt; s.vz -= (s.bottle ? 780 : 330) * dt; s.rot += dt * (s.id === 'vend' ? 5 : 13) * Math.sign(s.vx || 1);
+    const list = s.bottle ? G.players : G.foes; for (const t of list) if (!s.dead && !s.hit.has(t) && hittable(t) && Math.abs(t.x - s.x) < s.r + radius(t) && Math.abs(t.y - s.y) < 22 && Math.abs(t.z + 36 - s.z) < 48) { s.hit.add(t); const d = Math.sign(s.vx) || 1; if (hurt(t, { dmg: s.dmg, kb: s.bottle ? 80 : 250, up: s.bottle ? 0 : 150, big: !s.bottle, from: s.from, dir: d, thrown: !s.bottle, shot: 1, breaks: 1, snd: s.bottle ? 0 : 'metal' })) { if (s.bottle) { s.dead = 1; debris('bottle', s.x, s.y, s.z); sfx('glass'); } else if (!s.pierce) { s.vx *= -.25; s.vz = 110; } } }
+    if (!s.bottle && (s.x < G.cam + 8 || s.x > G.cam + G.W - 8)) { s.x = clamp(s.x, G.cam + 8, G.cam + G.W - 8); s.vx *= -.3; }
+    if (s.z <= (s.bottle ? 0 : 12) && s.vz < 0 && !s.dead) { s.dead = 1; if (s.bottle) { debris('bottle', s.x, s.y, 4); sfx('glass'); } else if (s.uses <= 0) { debris(s.id, s.x, s.y, 10); sfx('crash'); quake(s.id === 'vend' ? 10 : 4, .03); } else { const w = item(s.id, s.x, s.y, s.uses); w.own = 1; w.z = 10; w.vz = 90; w.vx = s.vx * .2; sfx('down'); } }
+  } G.shots = G.shots.filter(s => !s.dead);
+  for (const w of G.items) { if (w.z > 0 || w.vz > 0) { w.z += (w.vz || 0) * dt; w.vz = (w.vz || 0) - 700 * dt; w.x += (w.vx || 0) * dt; if (w.z <= 0) { w.z = 0; w.vz = 0; w.vx = 0; dust(w.x, w.y, 4); if (w.fall) { w.fall = 0; sfx('down'); } } } if (w.x < G.cam - 120) w.gone = 1; } G.items = G.items.filter(w => !w.gone);
+}
+
+// ---------- 進行 ----------
+export function update(dt) {
+  if (G.phase !== 'play') return; G.t += dt; G.shake = Math.max(0, G.shake - 30 * dt); if (G.banner && (G.banner.t += dt) > 2) G.banner = null;
+  for (const o of G.fx) { o.t += dt; if (o.vx) o.x += o.vx * dt; if (o.vz) { o.z += o.vz * dt; if (!o.float) o.vz -= (o.k === 'dust' ? 40 : 600) * dt; if (o.z < 0) { o.z = 0; o.vz *= -.3; o.vx *= .6; } } } G.fx = G.fx.filter(o => o.t < o.life);
+  if (G.stop > 0) { G.stop -= dt; for (const p of G.players) { if (p.inp.a && !p.pa) { p.bufA = .24; p.pa = true; } if (p.inp.g && !p.pg) { p.bufG = .24; p.pg = true; } } return; } if (G.slow > 0) { G.slow -= dt; dt *= .3; }
+  if ((G.comboT -= dt) < 0) G.combo = 0;
+  for (const p of G.players) player(p, dt); for (const f of G.foes) foe(f, dt); G.foes = G.foes.filter(f => !f.gone); shots(dt); waves(dt); camera(dt);
+  if (!alive().length) { if (!G.over) { G.over = .01; music(null); sfx('over'); } G.over += dt; if (G.over > 2) { G.phase = 'over'; G.on.over?.(); } }
+}
+function waves(dt) {
+  const b = block(curBlock()); if (!G.lock) {
+    for (const n of [curBlock() - 1, curBlock(), curBlock() + 1]) { if (n < 1) continue; const w = block(n).waves.find(w => !w.done && G.cam >= w.x && G.cam < w.x + 420); if (w) { w.done = 1; G.lock = { ...w, side: 1, gap: 0 }; if (w.boss) boss(w.boss); break; } }
+    G.go = G.lock ? 0 : G.go + dt; return;
+  }
+  const L = G.lock, cap = Math.min(4 + (b.n >> 2), 7) + (G.two ? 2 : 0) - (L.boss ? 2 : 0), n = G.foes.filter(f => f.hp > 0).length; L.gap -= dt;
+  if (L.boss === 'oyakata' && (G.dropT -= dt) <= 0 && G.items.filter(i => !i.food && i.x > G.cam && i.x < G.cam + G.W).length < 4) { G.dropT = 6; const w = item(pick(['bin', 'sign', 'crate', 'bike', 'vend']), G.cam + rnd(120, G.W - 120), rnd(8, 88)); w.z = 320; w.fall = 1; }
+  const bossDead = L.boss && !G.foes.some(f => f.boss && f.hp > 0); if (bossDead) L.list = [];
+  if (L.list.length && n < cap && L.gap <= 0) { spawn(L.list.shift(), L.side); L.side = Math.random() < .6 ? 1 : -1; L.gap = rnd(.25, .8); }
+  if (!L.list.length && !G.foes.length && alive().length) {
+    if (L.boss) { if ((G.clearT += dt) > .7) { G.clearT = 0; G.lock = null; G.bosses++; G.go = 0; for (const p of G.players) { if (p.hp <= 0) { p.ko = false; p.revive = 0; set(p, 'getup'); p.hp = p.max * .3; } p.hp = Math.min(p.max, p.hp + p.max * .45); p.inv = 1; } sfx('clear'); music('play'); G.phase = 'skill'; G.on.skill?.(); } }
+    else { G.lock = null; G.go = 0; sfx('go'); }
+  }
+}
+function boss(id) {
+  music('boss'); sfx('boss'); quake(6, 0); const B = BOSSES[id === 'twin' ? 'twinA' : id]; say(B.name, B.hint); G.boss = { name: B.name }; G.dropT = 2;
+  if (id === 'twin') { spawn('twinA', -1, true); spawn('twinB', 1, true); } else spawn(id, 1, true);
+}
+function camera(dt) {
+  const ps = alive(); if (!ps.length) return; G.far = Math.max(G.far, ...ps.map(p => p.x)); if (G.lock) { G.cam += (G.lock.x - G.cam) * 0; return; }
+  const avg = ps.reduce((s, p) => s + p.x, 0) / ps.length, min = Math.min(...G.players.map(p => p.x)), want = Math.min(avg - G.W * .42, min - 30 - G.insetL * .5); if (want > G.cam) { let c = G.cam + Math.min((want - G.cam) * 6 * dt, 330 * dt); for (const n of [curBlock(), curBlock() + 1]) for (const w of block(n).waves) if (!w.done && G.cam < w.x && c > w.x) c = w.x; G.cam = c; }
+  const n = curBlock(); block(n + 1); if (n !== G.shown) { if (G.shown && n > G.shown) say(theme(n).name, n % D.BOSS_EVERY === 0 ? '組のなわばり' : n + 'ブロック目'); G.shown = n; }
+}
+export function grant(p, id) { p.skills[id] = lvl(p, id) + 1; if (id === 'hp') { p.max += 30; p.hp += 30; } }
+export const choices = p => { const a = D.SKILLS.filter(s => lvl(p, s.id) < s.max && !(s.id === 'guts' && p.usedGuts)); for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0;[a[i], a[j]] = [a[j], a[i]]; } return a.slice(0, 3); };
+
+// ---------- 描く ----------
+const F = '"Dela","Hiragino Sans","Noto Sans JP",sans-serif';
+const txt = (c, s, x, y, size, fill = '#fff', al = 'left', lw = 4) => { c.font = size < 13 ? `800 ${size}px "Hiragino Sans","Noto Sans JP",sans-serif` : `${size}px ${F}`; c.textAlign = al; c.lineJoin = 'round'; if (lw) { c.lineWidth = lw; c.strokeStyle = INK; c.strokeText(s, x, y); } c.fillStyle = fill; c.fillText(s, x, y); };
+export function render(c, q, demo) {
+  const W = G.W; c.setTransform(q, 0, 0, q, 0, 0); const n = curBlock(), T = theme(n), sh = G.shake; c.save(); if (sh > .3) c.translate(rnd(-sh, sh) * .6, rnd(-sh, sh) * .6);
+  sky(c, W, T, G.cam); const iq = Math.min(q, 2); for (const m of [n - 1, n, n + 1]) { if (m < 1) continue; const b = block(m), x = b.x0 - G.cam; if (x < W && x + BLOCK > 0) c.drawImage(wallImage(b, iq), Math.round(x * q) / q, 0, BLOCK + .5, H); }
+  if (G.cam < 10) { c.fillStyle = INK; c.fillRect(-20 - G.cam, 0, 24, H); }
+  // 予告
+  for (const f of G.foes) { if (f.state === 'mount' && f.aim > 0) { c.fillStyle = `rgba(255,50,60,${.25 + .2 * Math.sin(G.t * 26)})`; c.fillRect(0, GY + f.y - 9, W, 18); } if (f.state === 'wind' && f.atk === 'stomp') { const x = f.x - G.cam, y = GY + f.y; c.fillStyle = 'rgba(255,50,60,.3)'; c.beginPath(); c.ellipse(x, y, 116, 116 / 1.8, 0, 0, 7); c.fill(); c.fillStyle = 'rgba(255,50,60,.4)'; c.beginPath(); c.ellipse(x, y, 116 * f.st / f.wait, 64 * f.st / f.wait, 0, 0, 7); c.fill(); } }
+  if (G.lock?.boss === 'bike') for (const x of [0, W - 16]) { c.fillStyle = '#b9b2c9'; c.fillRect(x, GY - 50, 16, 150); c.fillStyle = '#ffd23b'; for (let y = 0; y < 150; y += 30) c.fillRect(x, GY - 50 + y, 16, 15); }
+  const list = [...G.players, ...G.foes, ...G.items, ...G.shots].sort((a, b) => a.y - b.y);
+  for (const o of list) { const r = (o.pose ? 17 * o.scale + (o.w > 9 ? 8 : 0) : o.food || o.bottle ? 9 : WEAPONS[o.id].w + 3) * Math.max(.5, 1 - o.z / 300); c.fillStyle = 'rgba(15,8,30,.38)'; c.beginPath(); c.ellipse(o.x - G.cam, GY + o.y + 1, r * (['down', 'out'].includes(o.state) ? 1.9 : 1), r * .3, 0, 0, 7); c.fill(); if (o.player && G.two) { c.strokeStyle = o.H.color; c.lineWidth = 2; c.beginPath(); c.ellipse(o.x - G.cam, GY + o.y + 1, 19, 6.5, 0, 0, 7); c.stroke(); } }
+  for (const o of list) { if (o.x < G.cam - 90 || o.x > G.cam + W + 90) continue; c.save(); c.translate(o.x - G.cam, GY + o.y - o.z); if (o.pose) person(c, o); else if (o.food) bun(c); else if (o.bottle) { c.rotate(o.rot); bottle(c); } else if (o.from) { c.rotate(o.rot); weapon(c, o.id, 'fly'); } else weapon(c, o.id, 'ground'); c.restore(); }
+  effects(c); if (block(n).rain) { c.strokeStyle = 'rgba(210,225,255,.34)'; c.lineWidth = 1.2; c.beginPath(); for (let i = 0; i < 70; i++) { const x = (i * 97.3 + G.t * -160 + 9e4) % (W + 40) - 20, y = (i * 53.7 + G.t * 620) % H; c.moveTo(x, y); c.lineTo(x - 4, y + 14); } c.stroke(); }
+  c.restore(); if (!demo) hud(c);
+}
+function person(c, a) {
+  if (a.ko && a.foe && a.state === 'down' && a.st > .25 && Math.floor(a.st * 18) % 2) return; if (a.player && a.inv > .15 && a.state !== 'rage' && Math.floor(G.t * 16) % 2) c.globalAlpha = .45;
+  const lying = a.state === 'down' || a.state === 'out', riding = a.state === 'ride' || a.state === 'mount'; if (lying) { c.translate(0, 24 * a.scale); } if (riding) { c.save(); c.scale(a.dir * 1.15, 1.15); motorbike(c, G.t); c.restore(); c.translate(-a.dir * 6, -14); }
+  if (a.angry || a.superT > 0) { c.globalAlpha = .28 + .14 * Math.sin(G.t * 20); c.fillStyle = '#ff3b3b'; c.beginPath(); c.ellipse(0, -44 * a.scale, 25 * a.scale, 52 * a.scale, 0, 0, 7); c.fill(); c.globalAlpha = 1; }
+  if (a.state === 'rage') { c.globalAlpha = .4; c.fillStyle = a.H.color; c.beginPath(); c.ellipse(0, -40, 64, 34, Math.sin(G.t * 30) * .2, 0, 7); c.fill(); c.globalAlpha = 1; }
+  const s = stickman(c, { pose: a.pose, dir: a.dir, scale: a.scale, w: a.w, color: a.state === 'wind' && Math.floor(a.st * 14) % 2 ? '#ff5a5a' : a.color, hat: a.foe && a.id, coat: a.e?.coat, scarf: a.H?.color, rot: a.rot, flash: a.flash > 0, item: a.player ? a.item?.id : a.armed, t: G.t + a.ph * .01, vx: a.vx });
+  if (a.id === 'lid' && a.hp > 0 && !lying && a.state !== 'air' && a.blocks < 4) { c.save(); c.scale(a.dir * a.scale, a.scale); c.fillStyle = '#77b5d8'; c.strokeStyle = INK; c.lineWidth = 2; c.beginPath(); c.ellipse(s.h1[0] + 3, s.h1[1], 6, 17, 0, 0, 7); c.fill(); c.stroke(); c.beginPath(); c.ellipse(s.h1[0] + 4, s.h1[1], 2, 5, 0, 0, 7); c.stroke(); c.restore(); }
+  if (a.id === 'bottle' && a.state === 'wind') { c.save(); c.translate(s.h1[0] * a.dir, s.h1[1] - 4); bottle(c); c.restore(); }
+  // 攻撃の軌跡
+  if ((a.state === 'move' && a.st < a.m.hit + .14) || (a.state === 'act' && a.st < .2)) { const tip = a.item || a.armed ? [s.h1[0] + 34 * Math.sin(a.pose[2] * Math.PI / 180), s.h1[1] + 34 * Math.cos(a.pose[2] * Math.PI / 180)] : (a.m ? a.m.kind === 'kick' : !a.left) ? s.f1 : a.mid === 'p2' || a.foe ? s.h2 : s.h1; a.trail.push([a.x + tip[0] * a.dir * a.scale, tip[1] * a.scale - a.z]); if (a.trail.length > 7) a.trail.shift(); } else if (a.trail.length) a.trail.shift();
+  if (a.trail.length > 1) { c.strokeStyle = a.H?.color || a.color; c.lineCap = 'round'; for (let i = 1; i < a.trail.length; i++) { c.globalAlpha = .65 * i / a.trail.length; c.lineWidth = 13 * i / a.trail.length; c.beginPath(); c.moveTo(a.trail[i - 1][0] - a.x, a.trail[i - 1][1] + a.z); c.lineTo(a.trail[i][0] - a.x, a.trail[i][1] + a.z); c.stroke(); } c.globalAlpha = 1; }
+  const top = -96 * a.scale; if (a.state === 'wind') txt(c, '!', 0, top + 2, 20, '#ff4a4a', 'center'); if (a.state === 'stun') for (let i = 0; i < 3; i++) { const g = G.t * 5 + i * 2.1; c.fillStyle = '#ffd23b'; c.beginPath(); c.arc(Math.cos(g) * 17, top + 10 + Math.sin(g) * 5, 3.4, 0, 7); c.fill(); }
+  if (a.foe && !a.boss && a.hp > 0 && a.hp < a.max) { c.fillStyle = INK; c.fillRect(-16, top - 6, 32, 5); c.fillStyle = '#ffd23b'; c.fillRect(-15, top - 5, 30 * a.hp / a.max, 3); }
+  if (a.state === 'out' && G.two) { c.fillStyle = INK; c.fillRect(-26, -74, 52, 8); c.fillStyle = '#8dffb0'; c.fillRect(-25, -73, 50 * (a.revive || 0), 6); txt(c, 'そばで「つかむ」長押し', 0, -80, 10, '#fff', 'center', 3); }
+}
+function effects(c) {
+  for (const o of G.fx) {
+    const x = o.x - G.cam, y = GY + (o.y || 0) - (o.z || 0), p = o.t / o.life; c.globalAlpha = 1;
+    if (o.k === 'burst') burst(c, x, y, o.r * (.7 + p * .5), o.rot); else if (o.k === 'spark') { c.strokeStyle = o.c; c.lineWidth = 2.6 * (1 - p); c.beginPath(); c.moveTo(x, y); c.lineTo(x - (o.vx || 0) * .04, y + o.vz * .04); c.stroke(); }
+    else if (o.k === 'dust') { c.globalAlpha = .5 * (1 - p); c.fillStyle = '#e6dcee'; c.beginPath(); c.arc(x, y, o.r * (1 + p), 0, 7); c.fill(); } else if (o.k === 'bit') { c.save(); c.translate(x, y); c.rotate(o.rot + o.t * 9); c.fillStyle = o.c; c.fillRect(-o.r / 2, -o.r / 2, o.r, o.r * .7); c.restore(); }
+    else if (o.k === 'ring') { c.globalAlpha = 1 - p; c.strokeStyle = o.c || '#fff'; c.lineWidth = 7 * (1 - p) + 1; c.beginPath(); c.ellipse(x, GY + o.y, o.r * (.3 + .7 * p), o.r * (.3 + .7 * p) / 1.8, 0, 0, 7); c.stroke(); }
+    else if (o.k === 'word') { c.save(); c.translate(x, y - p * 12); c.rotate(o.rot); const s = p < .15 ? 1.5 - p * 3.3 : 1; c.scale(s, s); c.globalAlpha = p > .7 ? (1 - p) / .3 : 1; txt(c, o.s, 0, 0, 23, '#ffd23b', 'center', 6); c.restore(); } else if (o.k === 'num') txt(c, o.s, x, y - p * 18, 15, o.c, 'center');
+  } c.globalAlpha = 1;
+}
+function hud(c) {
+  const W = G.W, bw = 170; G.players.forEach((p, i) => {
+    const right = i === 1, x = right ? W - 14 - G.insetR - bw : 14 + G.insetL, y = 12, al = right ? 'right' : 'left', tx = right ? x + bw : x; txt(c, p.H.name, tx, y + 13, 14, p.H.color === '#ff3b3b' ? '#ff7a70' : '#6cc4ff', al);
+    const bar = (yy, h, v, col) => { c.fillStyle = INK; c.beginPath(); c.roundRect(x - 2, yy - 2, bw + 4, h + 4, 4); c.fill(); const w = bw * clamp(v, 0, 1); c.fillStyle = col; c.fillRect(right ? x + bw - w : x, yy, w, h); };
+    bar(y + 20, 10, p.hp / p.max, p.hp / p.max < .28 ? '#ff4a4a' : '#8ee85a'); const full = p.rage >= 100; bar(y + 35, 5, p.rage / 100, full && Math.floor(G.t * 8) % 2 ? '#fff' : '#ff9a2e');
+    const s = p.item ? `${WEAPONS[p.item.id].name} ×${p.item.uses}` : full ? '2つ同時押しで大暴れ' : ''; if (s) txt(c, s, tx, y + 56, 11, p.item ? '#fff' : '#ffd23b', al, 3);
+  });
+  txt(c, distance() + 'm', W / 2, 30, 21, '#fff', 'center'); if (!G.two && G.combo > 2) txt(c, G.combo + ' 連撃', W - 62 - G.insetR, 34, 18 + Math.min(8, G.combo / 5), '#ffd23b', 'right'); if (G.two && G.combo > 2) txt(c, G.combo + ' 連撃', W / 2, 52, 14, '#ffd23b', 'center');
+  const bs = G.foes.filter(f => f.boss && f.hp > 0); if (bs.length) { const w = 250, x = W / 2 - w / 2, y = 44 + (G.two ? 14 : 0); bs.forEach((b, i) => { const ww = bs.length > 1 ? w / 2 - 4 : w, xx = x + i * (w / 2 + 4); c.fillStyle = INK; c.fillRect(xx - 2, y - 2, ww + 4, 12); c.fillStyle = b.color; c.fillRect(xx, y, ww * b.hp / b.max, 8); }); txt(c, bs[0].e.name, W / 2, y + 23, 11, '#fff', 'center', 3); }
+  const B = G.banner; if (B) { const a = B.t < .15 ? B.t / .15 : B.t > 1.6 ? (2 - B.t) / .4 : 1; c.globalAlpha = clamp(a, 0, 1); c.save(); c.translate(W / 2 - (1 - clamp(B.t / .15, 0, 1)) * 60, 122); txt(c, B.s, 0, 0, 32, '#fff', 'center', 8); if (B.sub) txt(c, B.sub, 0, 23, 13, '#ffd23b', 'center', 4); c.restore(); c.globalAlpha = 1; }
+  if (!G.lock && G.go > .4 && Math.floor(G.t * 2.6) % 3) { const x = W - 64 - G.insetR, y = 150; c.fillStyle = '#ffd23b'; c.strokeStyle = INK; c.lineWidth = 5; c.beginPath(); c.moveTo(x - 24, y - 9); c.lineTo(x + 6, y - 9); c.lineTo(x + 6, y - 22); c.lineTo(x + 34, y); c.lineTo(x + 6, y + 22); c.lineTo(x + 6, y + 9); c.lineTo(x - 24, y + 9); c.closePath(); c.stroke(); c.fill(); }
+}
+export function preview(c, o) { stickman(c, { scale: 1, w: 6.5, color: '#fff', dir: 1, t: 0, vx: 0, ...o }); }
