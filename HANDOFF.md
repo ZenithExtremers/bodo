@@ -45,6 +45,9 @@ js/data.js の VERSION と sw.js の VER を両方上げて main に直接 push 
 - 数値：data.js の COUNTER・GUARD・RIDE・WALL・OTG・BIGSWING・DUO と MOVES の slide/otg/wake/head/jatk/bigswing
 - キーボード：ジャンプは スペース（アカ）/ Enter（アオ）、回避は同じ向きを2回
 
+## v1.2.1（2026-12-09、「自転車無限に乗れる」）
+- 自転車に乗れるのは1台につき15秒（data.js の RIDE.bikeTime）。降りて持ち上げても、投げても、残り時間は自転車についたまま。時間切れでチェーンが外れて壊れる
+
 ## 難しさの目安
 自動プレイ（1人）は最初のボスに勝つのが5割弱、2人だと7割ほど。人のほうが上手いので、実際に遊んで調整する。
 

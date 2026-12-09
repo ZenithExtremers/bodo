@@ -1,5 +1,5 @@
 // 数値はここに集める。公開のたびに VERSION と sw.js の VER を上げる
-export const VERSION = '1.2.0';
+export const VERSION = '1.2.1';
 export const BLOCK = 1150, DEPTH = 88, BOSS_EVERY = 4;
 
 export const HEROES = [
@@ -40,7 +40,7 @@ export const THROWS = {
 // カウンター：敵の予告中に、スティックを敵と反対へ倒してから window 秒以内に「攻撃」
 export const COUNTER = { mult: 3.2, poise: .5, slow: .5, window: .32 };
 export const GUARD = { max: 40, regen: 14 };          // ガードの耐久と、1秒に戻る量
-export const RIDE = { bike: 235, moto: 320, fuel: 20, ram: { bike: 9, moto: 18 } };
+export const RIDE = { bike: 235, moto: 320, fuel: 20, bikeTime: 15, ram: { bike: 9, moto: 18 } };
 export const WALL = { dmg: 8 };                       // 壁バウンドで足すダメージ
 export const OTG = { elbow: 18 };                     // エルボードロップ
 export const BIGSWING = 2.2, DUO = 30;                // 武器のため攻撃の倍率／合体技のダメージ

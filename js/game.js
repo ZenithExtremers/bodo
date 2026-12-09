@@ -121,7 +121,7 @@ function kill(t, o) {
   launch(t, o.dir, Math.max(190, o.kb || 0), Math.max(170, o.up || 0));
   if (t.boss) { const other = G.foes.find(f => f.boss && f !== t && f.hp > 0); if (other) { other.angry = true; other.superT = 1.5; say('相棒を倒された！', '怒りで速くなった'); sfx('boss'); } else { G.slow = 1.1; quake(10, .18); for (const f of G.foes) if (f !== t && f.hp > 0) { f.hp = 0; f.ko = true; launch(f, Math.sign(f.x - t.x) || 1, 200, 200); } } }
 }
-const drop = p => { if (p.item) { const w = item(p.item.id, p.x, p.y, p.item.uses); w.z = 30; w.vz = 60; p.item = null; } };
+const drop = p => { if (p.item) { const w = item(p.item.id, p.x, p.y, p.item.uses); w.fuel = p.item.fuel; w.z = 30; w.vz = 60; p.item = null; } };
 const release = p => { if (p.grip) { const t = p.grip; if (t.state === 'held') { set(t, 'free'); t.rot = 0; t.vz = 0; t.gripped = false; t.cool = .6; if (t.boss) { t.superT = 1.5; t.cool = 0; } } p.grip = null; } };
 
 // ---------- 主人公 ----------
@@ -134,7 +134,7 @@ function nearest(p, list, r, front) { let b = null, bd = r; for (const t of list
 function power(p, m) { return m.dmg * (m.kind === 'punch' ? p.H.punch * (1 + .25 * lvl(p, 'punch')) : m.kind === 'kick' ? p.H.kick * (1 + .25 * lvl(p, 'kick')) : 1); }
 function throwItem(p) {
   const w = p.item, W = WEAPONS[w.id], k = (1 + .4 * lvl(p, 'throw')) * (1 + .3 * lvl(p, 'strong')); p.item = null; sfx('swish');
-  G.shots.push({ id: w.id, uses: w.uses - 1, x: p.x + p.dir * 18, y: p.y, z: W.heavy ? 62 : 48, vx: p.dir * (w.id === 'vend' ? 330 : 400), vy: p.inp.y * 50, vz: W.heavy ? 70 : 50, dmg: W.thr * k, r: W.w, from: p, hit: new Set(), rot: 0, pierce: !!W.heavy });
+  G.shots.push({ id: w.id, fuel: w.fuel, uses: w.uses - 1, x: p.x + p.dir * 18, y: p.y, z: W.heavy ? 62 : 48, vx: p.dir * (w.id === 'vend' ? 330 : 400), vy: p.inp.y * 50, vz: W.heavy ? 70 : 50, dmg: W.thr * k, r: W.w, from: p, hit: new Set(), rot: 0, pierce: !!W.heavy });
 }
 function player(p, dt) {
   const I = p.inp, S = D.PLAYER; if (I.a && !p.pa) p.bufA = .2; if (I.g && !p.pg) p.bufG = .2; p.holdT = I.a ? p.holdT + dt : 0; const relA = !I.a && p.pa; p.pa = I.a; p.pg = I.g;
@@ -280,32 +280,32 @@ function ride(p, I, dt, sp, atkIn, grabIn) {
   const r = p.ride, moto = r.id === 'moto', s = D.RIDE[r.id] * (1 + .12 * lvl(p, 'speed')); p.boostT -= dt; const boost = p.boostT > 0;
   p.vx = boost ? p.dir * s * 1.5 : I.x * s; p.vy = I.y * sp * .6; if (!boost && Math.abs(I.x) > .15) p.dir = Math.sign(I.x);
   if (Math.abs(p.vx) > 120) { if ((p.ramT -= dt) <= 0) { p.ramT = .5; p.rideOnce = new Set(); } strike(p, { range: 26, dmg: D.RIDE.ram[r.id] * (boost ? 1.5 : 1), kb: 280, up: 180, big: 1, once: p.rideOnce, breaks: 1, wide: 1, thrown: 1 }); if (Math.random() < .4) dust(p.x - p.dir * 20, p.y, 1); }
-  if (moto && (r.fuel -= dt) <= 0) { word(p, 'ガス欠'); dismount(p, false); return 'jump'; }
+  if ((r.fuel -= dt) <= 0) { if (moto) { word(p, 'ガス欠'); dismount(p, false); } else { p.ride = null; word(p, 'チェーンが外れた！'); debris('bike', p.x, p.y, 20); sfx('crash'); set(p, 'jump'); p.jrun = false; p.vz = 240; p.z = 1; } return 'jump'; }
   if (atkIn) { p.bufA = 0; p.boostT = .45; sfx(moto ? 'engine' : 'swish'); } else if (grabIn) { p.bufG = 0; dismount(p, true); }
   return 'ride';
 }
-function mount(p, w) { w.gone = 1; p.ride = { id: w.id, uses: w.uses, fuel: w.fuel ?? D.RIDE.fuel }; p.rideOnce = new Set(); p.ramT = .5; p.boostT = 0; set(p, 'pick'); word(p, w.id === 'moto' ? 'バイクに乗った！' : '自転車に乗った！'); sfx(w.id === 'moto' ? 'engine' : 'pick'); }
+function mount(p, w) { w.gone = 1; p.ride = { id: w.id, uses: w.uses, fuel: w.fuel ?? (w.id === 'moto' ? D.RIDE.fuel : D.RIDE.bikeTime) }; p.rideOnce = new Set(); p.ramT = .5; p.boostT = 0; set(p, 'pick'); word(p, w.id === 'moto' ? 'バイクに乗った！' : '自転車に乗った！'); sfx(w.id === 'moto' ? 'engine' : 'pick'); }
 function dismount(p, lift) {
   const r = p.ride; p.ride = null; if (!r) return;
-  if (r.id === 'bike') { if (lift) { p.item = { id: 'bike', uses: r.uses }; set(p, 'pick'); } else item('bike', p.x, p.y, r.uses).own = 1; sfx('pick'); return; }
+  if (r.id === 'bike') { if (lift) { p.item = { id: 'bike', uses: r.uses, fuel: r.fuel }; set(p, 'pick'); } else { const w = item('bike', p.x, p.y, r.uses); w.own = 1; w.fuel = r.fuel; } sfx('pick'); return; }
   G.shots.push({ id: 'moto', uses: 0, x: p.x + p.dir * 24, y: p.y, z: 14, vx: p.dir * Math.max(360, Math.abs(p.vx)), vy: 0, vz: 0, dmg: 40, r: 30, from: p, hit: new Set(), rot: 0, pierce: true });
   set(p, 'jump'); p.jrun = false; p.vz = 260; p.z = 1; p.vx = -p.dir * 60; word(p, '乗り捨て！'); sfx('engine');
 }
-function dropRide(p) { const r = p.ride; p.ride = null; if (r.id === 'bike') { if (r.uses > 1) { const w = item('bike', p.x, p.y, r.uses - 1); w.own = 1; w.z = 10; w.vz = 120; } else debris('bike', p.x, p.y, 20); } else { const w = item('moto', p.x, p.y, 1); w.fuel = r.fuel; w.z = 10; w.vz = 100; } }
+function dropRide(p) { const r = p.ride; p.ride = null; if (r.id === 'bike') { if (r.uses > 1) { const w = item('bike', p.x, p.y, r.uses - 1); w.fuel = r.fuel; w.own = 1; w.z = 10; w.vz = 120; } else debris('bike', p.x, p.y, 20); } else { const w = item('moto', p.x, p.y, 1); w.fuel = r.fuel; w.z = 10; w.vz = 100; } }
 function combo(p) { const seq = lvl(p, 'upper') ? ['p1', 'p2', 'p3', 'p4', 'upper'] : ['p1', 'p2', 'p3', 'p4']; move(p, seq[p.step % seq.length]); p.step = (p.step + 1) % seq.length; p.stepT = 9; }
 function grab(p) {
   if (p.ride) return dismount(p, true);
   if (p.item) { set(p, 'throw'); p.done = false; return; }
   const q = G.players.find(q => q !== p && q.state === 'out' && Math.hypot(q.x - p.x, q.y - p.y) < 46); if (q) { p.mate = q; p.dir = Math.sign(q.x - p.x) || 1; set(p, 'help'); return; }
   // 飛んでくる物をつかみ取る
-  for (const s of G.shots) { if (s.dead || s.id === 'moto' || s.mine || Math.abs(s.x - p.x) > 46 || Math.abs(s.y - p.y) > 24 || s.z > p.z + 100) continue; s.dead = 1; p.item = { id: s.bottle ? 'bottle' : s.id, uses: s.bottle ? 1 : Math.max(1, s.uses) }; p.dir = Math.sign(s.x - p.x) || p.dir; set(p, 'pick'); word(p, 'キャッチ！'); sfx('pick'); return; }
-  for (const w of G.items) { if (w.food || w.z <= 12 || w.id === 'moto' || Math.abs(w.x - p.x) > 46 || Math.abs(w.y - p.y) > 24) continue; w.gone = 1; p.item = { id: w.id, uses: w.uses }; set(p, 'pick'); word(p, 'キャッチ！'); sfx('pick'); return; }
+  for (const s of G.shots) { if (s.dead || s.id === 'moto' || s.mine || Math.abs(s.x - p.x) > 46 || Math.abs(s.y - p.y) > 24 || s.z > p.z + 100) continue; s.dead = 1; p.item = { id: s.bottle ? 'bottle' : s.id, uses: s.bottle ? 1 : Math.max(1, s.uses), fuel: s.fuel }; p.dir = Math.sign(s.x - p.x) || p.dir; set(p, 'pick'); word(p, 'キャッチ！'); sfx('pick'); return; }
+  for (const w of G.items) { if (w.food || w.z <= 12 || w.id === 'moto' || Math.abs(w.x - p.x) > 46 || Math.abs(w.y - p.y) > 24) continue; w.gone = 1; p.item = { id: w.id, uses: w.uses, fuel: w.fuel }; set(p, 'pick'); word(p, 'キャッチ！'); sfx('pick'); return; }
   let f = null, fd = 50, w = null, wd = 46;
   for (const t of G.foes) { const lying = t.state === 'down' && !t.ko && !t.gripped && t.hp > 0; if (!lying) { if (!hittable(t) || !['free', 'wind', 'hurt', 'stun', 'act'].includes(t.state) || t.superT > 0) continue; if (t.id === 'oyakata' || (t.e.noGrab && t.hp > t.max * .45) || (t.boss && t.state !== 'stun')) continue; } const dx = (t.x - p.x) * p.dir, d = Math.hypot(dx, (t.y - p.y) * 1.6) + (dx < 0 ? 14 : 0) - (lying && t.boss ? 18 : 0); if (d < fd) { fd = d; f = t; } }
   for (const t of G.items) { if (t.food || t.z > 12) continue; const d = Math.hypot(t.x - p.x, (t.y - p.y) * 1.1); if (d < wd + WEAPONS[t.id].w * .4) { wd = d; w = t; } }
   if (f && (!w || f.boss || fd < wd + 8)) { p.dir = Math.sign(f.x - p.x) || p.dir; p.grip = f; p.gripT = f.boss ? 1.9 : 2.6; p.knees = 0; f.gripped = true; f.rot = 0; f.z = 0; f.vz = 0; set(f, 'held'); f.vx = f.vy = 0; set(p, 'hold'); sfx('grab'); }
   else if (w && (w.id === 'bike' || w.id === 'moto')) mount(p, w);
-  else if (w) { w.gone = 1; p.item = { id: w.id, uses: w.uses + (w.own ? 0 : 2 * lvl(p, 'smith') * (WEAPONS[w.id].throwOnly ? 0 : 1)) }; w.own = 1; set(p, 'pick'); sfx('pick'); }
+  else if (w) { w.gone = 1; p.item = { id: w.id, fuel: w.fuel, uses: w.uses + (w.own ? 0 : 2 * lvl(p, 'smith') * (WEAPONS[w.id].throwOnly ? 0 : 1)) }; w.own = 1; set(p, 'pick'); sfx('pick'); }
   else set(p, 'guard');
 }
 // つかんだ時の向きから見て、前・後ろ・上・下・入力なし で技が変わる
@@ -427,7 +427,7 @@ function shots(dt) {
     const foe = s.bottle && !s.mine, list = foe ? G.players : G.foes; for (const t of list) if (!s.dead && !s.hit.has(t) && hittable(t) && Math.abs(t.x - s.x) < s.r + radius(t) && Math.abs(t.y - s.y) < 22 && Math.abs(t.z + 36 - s.z) < 48) { s.hit.add(t); const d = Math.sign(s.vx) || 1; if (hurt(t, { dmg: s.dmg, kb: foe ? 80 : 250, up: foe ? 0 : 150, big: !foe, from: s.from, dir: d, thrown: !s.bottle, shot: 1, breaks: 1, snd: s.bottle ? 0 : 'metal' })) { if (s.bottle) { s.dead = 1; debris('bottle', s.x, s.y, s.z); sfx('glass'); } else if (!s.pierce) { s.vx *= -.25; s.vz = 110; } } }
     if (s.id === 'moto' && !s.dead && (Math.abs(s.vx) < 90 || s.x < G.cam + 10 || s.x > G.cam + G.W - 10)) { s.dead = 1; debris('moto', s.x, s.y, 20); sfx('crash'); quake(11, .1); fx({ k: 'ring', x: s.x, y: s.y, r: 90, life: .4 }); boom(s.x, s.y, 30, 1, 'ドカーン'); for (const f of G.foes) if (hittable(f) && Math.hypot(f.x - s.x, (f.y - s.y) * 1.8) < 90) hurt(f, { dmg: 20, kb: 260, up: 220, big: 1, breaks: 1, thrown: 1, from: s.from, dir: Math.sign(f.x - s.x) || 1 }); }
     if (!s.bottle && (s.x < G.cam + 8 || s.x > G.cam + G.W - 8)) { s.x = clamp(s.x, G.cam + 8, G.cam + G.W - 8); s.vx *= -.3; }
-    if (s.z <= (s.bottle ? 0 : 12) && s.vz < 0 && !s.dead) { s.dead = 1; if (s.bottle) { debris('bottle', s.x, s.y, 4); sfx('glass'); } else if (s.uses <= 0) { debris(s.id, s.x, s.y, 10); sfx('crash'); quake(s.id === 'vend' ? 10 : 4, .03); } else { const w = item(s.id, s.x, s.y, s.uses); w.own = 1; w.z = 10; w.vz = 90; w.vx = s.vx * .2; sfx('down'); } }
+    if (s.z <= (s.bottle ? 0 : 12) && s.vz < 0 && !s.dead) { s.dead = 1; if (s.bottle) { debris('bottle', s.x, s.y, 4); sfx('glass'); } else if (s.uses <= 0) { debris(s.id, s.x, s.y, 10); sfx('crash'); quake(s.id === 'vend' ? 10 : 4, .03); } else { const w = item(s.id, s.x, s.y, s.uses); w.fuel = s.fuel; w.own = 1; w.z = 10; w.vz = 90; w.vx = s.vx * .2; sfx('down'); } }
   } G.shots = G.shots.filter(s => !s.dead);
   for (const w of G.items) { if (w.z > 0 || w.vz > 0) { w.z += (w.vz || 0) * dt; w.vz = (w.vz || 0) - 700 * dt; w.x += (w.vx || 0) * dt; if (w.z <= 0) { w.z = 0; w.vz = 0; w.vx = 0; dust(w.x, w.y, 4); if (w.fall) { w.fall = 0; sfx('down'); } } } if (w.x < G.cam - 120) w.gone = 1; } G.items = G.items.filter(w => !w.gone);
 }
@@ -518,7 +518,7 @@ function hud(c) {
     bar(y + 20, 10, p.hp / p.max, p.hp / p.max < .28 ? '#ff4a4a' : '#8ee85a'); const full = p.rage >= 100; bar(y + 35, 5, p.rage / 100, full && Math.floor(G.t * 8) % 2 ? '#fff' : '#ff9a2e');
     if (p.state === 'hold') { const f = p.dir > 0, N = D.THROWS; txt(c, `← ${f ? N.back.name : N.far.name}　→ ${f ? N.far.name : N.back.name}`, tx, y + 56, 11, '#fff', al, 3); txt(c, `↑ ${N.pile.name}　↓ ${N.spin.name}`, tx, y + 71, 11, '#fff', al, 3); return; }
     if (p.state === 'guard' || p.gd < D.GUARD.max) { c.fillStyle = INK; c.fillRect(x - 2, y + 42, bw * .5 + 4, 6); c.fillStyle = '#7fd0ff'; c.fillRect(right ? x + bw * .5 - bw * .5 * p.gd / D.GUARD.max : x, y + 43, bw * .5 * p.gd / D.GUARD.max, 4); }
-    const s = p.ride ? (p.ride.id === 'moto' ? `バイク　燃料 ${Math.ceil(p.ride.fuel)}秒` : `自転車 ×${p.ride.uses}`) : p.item ? `${WEAPONS[p.item.id].name} ×${p.item.uses}` : full ? '2つ同時押しで大暴れ' : ''; if (s) txt(c, s, tx, y + 56, 11, p.item ? '#fff' : '#ffd23b', al, 3);
+    const s = p.ride ? (p.ride.id === 'moto' ? `バイク　燃料 ${Math.ceil(p.ride.fuel)}秒` : `自転車　あと ${Math.ceil(p.ride.fuel)}秒`) : p.item ? `${WEAPONS[p.item.id].name} ×${p.item.uses}` : full ? '2つ同時押しで大暴れ' : ''; if (s) txt(c, s, tx, y + 56, 11, p.item ? '#fff' : '#ffd23b', al, 3);
   });
   txt(c, distance() + 'm', W / 2, 30, 21, '#fff', 'center'); if (!G.two && G.combo > 2) txt(c, G.combo + ' 連撃', W - 62 - G.insetR, 34, 18 + Math.min(8, G.combo / 5), '#ffd23b', 'right'); if (G.two && G.combo > 2) txt(c, G.combo + ' 連撃', W / 2, 52, 14, '#ffd23b', 'center');
   const bs = G.foes.filter(f => f.boss && f.hp > 0); if (bs.length) { const w = 250, x = W / 2 - w / 2, y = 44 + (G.two ? 14 : 0); bs.forEach((b, i) => { const ww = bs.length > 1 ? w / 2 - 4 : w, xx = x + i * (w / 2 + 4); c.fillStyle = INK; c.fillRect(xx - 2, y - 2, ww + 4, 12); c.fillStyle = b.color; c.fillRect(xx, y, ww * b.hp / b.max, 8); c.fillStyle = INK; c.fillRect(xx - 2, y + 9, ww + 4, 6); c.fillStyle = '#ffd23b'; c.fillRect(xx, y + 10, ww * (1 - b.pz / b.pzMax), 3); }); txt(c, bs[0].e.name, W / 2, y + 28, 11, '#fff', 'center', 3); }
