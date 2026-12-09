@@ -1,5 +1,5 @@
 // 数値はここに集める。公開のたびに VERSION と sw.js の VER を上げる
-export const VERSION = '1.2.1';
+export const VERSION = '1.2.2';
 export const BLOCK = 1150, DEPTH = 88, BOSS_EVERY = 4;
 
 export const HEROES = [
@@ -44,6 +44,8 @@ export const RIDE = { bike: 235, moto: 320, fuel: 20, bikeTime: 15, ram: { bike:
 export const WALL = { dmg: 8 };                       // 壁バウンドで足すダメージ
 export const OTG = { elbow: 18 };                     // エルボードロップ
 export const BIGSWING = 2.2, DUO = 30;                // 武器のため攻撃の倍率／合体技のダメージ
+// 手ごたえ：shake 画面の揺れの強さ／stop 当たった瞬間に止まる秒数
+export const IMPACT = { throw: { shake: 13, stop: .15 }, pile: { shake: 17, stop: .2 }, land: { shake: 10, stop: .1 }, counter: { shake: 13, stop: .16 }, big: { shake: 9, stop: .1 }, ram: { shake: 9, stop: .09 }, motoRam: { shake: 13, stop: .13 } };
 export const RAGE = { dur: 1.25, dmg: 11, hits: 4, range: 96 };
 
 // 武器：uses 振れる回数／swing 振る強さ／thr 投げる強さ／heavy 重い（頭の上に持ち、歩みが遅い）

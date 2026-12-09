@@ -57,6 +57,7 @@ const dust = (x, y, n = 5) => { for (let i = 0; i < n; i++) fx({ k: 'dust', x: x
 const debris = (id, x, y, z) => { const c = { moto: '#7a1fa0', cone: '#ff6a2b', sign: '#ffe9a8', bin: '#4d8fb8', pipe: '#c9d3e0', crate: '#f2b51f', bike: '#35c98a', vend: '#e02f3c', bottle: '#6fe0a0' }[id]; for (let i = 0; i < (id === 'vend' ? 22 : 10); i++) fx({ k: 'bit', x, y, z: z + rnd(0, 20), vx: rnd(-200, 200), vz: rnd(60, 280), r: rnd(3, 7), c: i % 4 ? c : '#fff', life: rnd(.5, .9), rot: rnd(6) }); };
 const say = (s, sub) => G.banner = { s, sub, t: 0 };
 const quake = (s, stop) => { G.shake = Math.max(G.shake, s); G.stop = Math.max(G.stop, stop); };
+const jolt = (k, ms) => { const I = D.IMPACT[k]; quake(I.shake, I.stop); if (ms && navigator.vibrate) try { navigator.vibrate(ms); } catch { } };
 const set = (a, s) => { a.state = s; a.st = 0; };
 const lvl = (p, id) => p.skills[id] || 0;
 
@@ -80,7 +81,7 @@ function hurt(t, o) {
     if (t.state === 'ride' || t.state === 'mount') dmg *= .3; if (t.state === 'stun') dmg *= 1.35;
     t.hp -= dmg; t.flash = .07; G.combo++; G.comboT = 1.8; G.maxCombo = Math.max(G.maxCombo, G.combo);
     if (a?.player && a.state !== 'rage') a.rage = Math.min(100, a.rage + D.PLAYER.rageHit * (o.big ? 1.6 : 1) * (1 + .4 * lvl(a, 'rage')));
-    const hz = t.z + 40 * t.scale; boom(t.x - o.dir * 6, t.y + 1, hz, o.big); sfx(o.snd || (o.big ? 'big' : 'hit')); quake(o.big ? 5 : 1.5, o.big ? .07 : .028);
+    const hz = t.z + 40 * t.scale; boom(t.x - o.dir * 6, t.y + 1, hz, o.big); sfx(o.snd || (o.big ? 'big' : 'hit')); if (o.ram) jolt(o.ram > 1 ? 'motoRam' : 'ram', 25); else if (o.big && a?.player && !o.thrown && !o.counter) jolt('big'); else quake(o.big ? 5 : 1.5, o.big ? .07 : .028);
     if (t.hp <= 0) { kill(t, o); return true; }
     if (o.counter) { if (t.boss) { t.pz = Math.min(t.pzMax * .95, t.pz + t.pzMax * D.COUNTER.poise); t.taken = 0; t.superT = 0; } return true; }
     if (t.state === 'ride' || t.state === 'mount') return true; if (t.state === 'held' && (!o.up || t.boss)) return true;
@@ -161,7 +162,7 @@ function player(p, dt) {
       const t = p.ct; k = 46; tgt = p.st < .1 ? 'block' : p.item ? 'swing' : 'cross'; p.vx = p.vy = 0;
       if (!p.done && p.st >= .1) {
         p.done = true; if (t && t.hp > 0 && !['down', 'dead', 'out', 'air'].includes(t.state)) {
-          const w = p.item && WEAPONS[p.item.id]; hurt(t, { dmg: w ? w.swing * 1.6 : power(p, MOVES.p2) * D.COUNTER.mult, kb: 0, up: 0, big: 1, counter: 1, breaks: 1, weapon: !!w, from: p, dir: p.dir, snd: w ? 'metal' : 0 }); quake(8, .1);
+          const w = p.item && WEAPONS[p.item.id]; hurt(t, { dmg: w ? w.swing * 1.6 : power(p, MOVES.p2) * D.COUNTER.mult, kb: 0, up: 0, big: 1, counter: 1, breaks: 1, weapon: !!w, from: p, dir: p.dir, snd: w ? 'metal' : 0 }); jolt('counter', 30);
           if (t.hp > 0) { if (w) { if (--p.item.uses <= 0) { debris(p.item.id, t.x, t.y, 40); p.item = null; } launch(t, p.dir, 240, 170); } else { set(t, 'held'); t.gripped = true; t.rot = 0; t.z = 0; t.vz = t.vx = t.vy = 0; p.grip = t; p.gripT = 2.4; p.knees = 0; set(p, 'hold'); sfx('grab'); } }
         }
       }
@@ -279,7 +280,7 @@ function airGrab(p) {
 function ride(p, I, dt, sp, atkIn, grabIn) {
   const r = p.ride, moto = r.id === 'moto', s = D.RIDE[r.id] * (1 + .12 * lvl(p, 'speed')); p.boostT -= dt; const boost = p.boostT > 0;
   p.vx = boost ? p.dir * s * 1.5 : I.x * s; p.vy = I.y * sp * .6; if (!boost && Math.abs(I.x) > .15) p.dir = Math.sign(I.x);
-  if (Math.abs(p.vx) > 120) { if ((p.ramT -= dt) <= 0) { p.ramT = .5; p.rideOnce = new Set(); } strike(p, { range: 26, dmg: D.RIDE.ram[r.id] * (boost ? 1.5 : 1), kb: 280, up: 180, big: 1, once: p.rideOnce, breaks: 1, wide: 1, thrown: 1 }); if (Math.random() < .4) dust(p.x - p.dir * 20, p.y, 1); }
+  if (Math.abs(p.vx) > 120) { if ((p.ramT -= dt) <= 0) { p.ramT = .5; p.rideOnce = new Set(); } strike(p, { range: 26, ram: moto ? 2 : 1, dmg: D.RIDE.ram[r.id] * (boost ? 1.5 : 1), kb: (moto ? 380 : 300) * (boost ? 1.2 : 1), up: 200, big: 1, once: p.rideOnce, breaks: 1, wide: 1, thrown: 1 }); if (Math.random() < .4) dust(p.x - p.dir * 20, p.y, 1); }
   if ((r.fuel -= dt) <= 0) { if (moto) { word(p, 'ガス欠'); dismount(p, false); } else { p.ride = null; word(p, 'チェーンが外れた！'); debris('bike', p.x, p.y, 20); sfx('crash'); set(p, 'jump'); p.jrun = false; p.vz = 240; p.z = 1; } return 'jump'; }
   if (atkIn) { p.bufA = 0; p.boostT = .45; sfx(moto ? 'engine' : 'swish'); } else if (grabIn) { p.bufG = 0; dismount(p, true); }
   return 'ride';
@@ -314,7 +315,7 @@ function startThrow(p, I) {
   fx({ k: 'word', x: p.x, y: p.y, z: 112, s: D.THROWS[p.tk].name, rot: 0, life: .8 }); if (p.tk === 'far') return set(p, 'throw'); set(p, 'slam'); p.jumped = false; p.hp3 = [p.dir * 24, -.5, 0, 0]; p.phi = 0; p.once = new Set(); sfx('grab');
 }
 function impact(p, dir) {
-  const T = D.THROWS[p.tk], t = p.grip, m = 1 + .4 * lvl(p, 'throw'); p.grip = null; p.done = true; p.st = Math.max(p.st, 0); t.z = 0; t.rot = 0; set(t, 'free'); sfx('crash'); quake(p.tk === 'pile' ? 11 : 7, .09); dust(t.x, t.y, 14); fx({ k: 'ring', x: t.x, y: t.y, r: T.r, life: .35 });
+  const T = D.THROWS[p.tk], t = p.grip, m = 1 + .4 * lvl(p, 'throw'); p.grip = null; p.done = true; p.st = Math.max(p.st, 0); t.z = 0; t.rot = 0; set(t, 'free'); sfx('crash'); jolt(p.tk === 'pile' ? 'pile' : 'throw', 35); dust(t.x, t.y, 14); fx({ k: 'ring', x: t.x, y: t.y, r: T.r, life: .35 });
   hurt(t, { dmg: T.dmg * m, kb: 70, up: 120, big: 1, force: 1, thrown: 1, from: p, dir }); t.rot = -1.4;
   for (const f of G.foes) if (f !== t && hittable(f) && Math.hypot(f.x - t.x, (f.y - t.y) * 1.8) < T.r + radius(f)) hurt(f, { dmg: T.splash * m, kb: 180, up: 140, big: 1, breaks: 1, from: p, dir: Math.sign(f.x - t.x) || 1 });
 }
@@ -350,7 +351,7 @@ function common(a, dt) {
       } }
       if (a.z <= 0 && a.vz <= 0) {
         dust(a.x, a.y, 8); sfx('down'); const by = a.tossed; a.tossed = null; a.bounced = 0; a.juggle = 0; a.chain = 0; a.duo = 0; set(a, 'down'); a.rot = -Math.PI / 2; a.vy = 0;
-        if (by && a.hp > 0) { const d = (a.tossDmg || 14) * (1 + .4 * lvl(by, 'throw')); a.hp -= d; quake(4, .04); if (a.hp <= 0) { a.hp = 0; a.ko = true; G.kos++; if (a.armed && !a.boss) item(a.armed, a.x, a.y, 4); const h = lvl(by, 'drain') * 2; by.hp = Math.min(by.max, by.hp + h); if (a.boss) { const o = { from: by, dir: -a.dir, kb: 100, up: 120 }; G.kos--; kill(a, o); } } }
+        if (by && a.hp > 0) { const d = (a.tossDmg || 14) * (1 + .4 * lvl(by, 'throw')); a.hp -= d; jolt('land', 20); if (a.hp <= 0) { a.hp = 0; a.ko = true; G.kos++; if (a.armed && !a.boss) item(a.armed, a.x, a.y, 4); const h = lvl(by, 'drain') * 2; by.hp = Math.min(by.max, by.hp + h); if (a.boss) { const o = { from: by, dir: -a.dir, kb: 100, up: 120 }; G.kos--; kill(a, o); } } }
       } return 'air';
     case 'down': a.vx *= Math.exp(-6 * dt); if (a.ko) { if (a.player) { if (a.st > .3) { set(a, 'out'); a.revive = 0; } } else if (a.st > .7) a.gone = 1; } else if (a.st > (a.player ? .35 : a.boss ? (a.gripped ? .6 : D.POISE.down) : .9)) { set(a, 'getup'); a.rot = 0; a.pose = [...POSES.crouch]; } return 'down';
     case 'getup': a.vx = a.vy = 0; a.rot = 0; if (a.st > .28) { set(a, 'free'); a.inv = a.player ? .9 : .25; a.runT = 0; a.gripped = false; if (a.foe) a.cool = a.boss ? .2 : Math.max(a.cool, .5); if (a.boss) a.superT = 1.4; } return 'crouch';
