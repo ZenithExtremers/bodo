@@ -17,6 +17,10 @@ export const POSES = {
   crouch: [44, 30, 50, 10, 40, 80, -30, 30, -70, -20], help: [58, 50, 40, 60, 46, 84, -20, 10, -90, -20],
   hurt: [-26, -20, 30, -50, -10, 22, 0, -20, -36, -3], hurt2: [30, 20, 60, 10, 40, 20, -10, -24, -50, -7],
   bridge: [-84, 176, 186, 168, 182, 46, -14, 6, -40, -8], pile: [8, 60, 110, 50, 104, 80, -30, 66, -50, 0],
+  guard: [6, 120, 205, 110, 200, 34, -6, -26, -42, -8], dodge: [-22, -30, 20, -50, 10, 50, -20, -40, -50, -10],
+  slide: [-58, -50, -20, -70, -40, 98, 94, 50, -50, -16], jump: [10, 60, 140, -20, 80, 100, 10, 80, -10, 0], jkick: [-30, 40, 100, -60, -20, 116, 120, 30, -60, 0],
+  elbow: [64, 110, 176, 90, 130, 60, 0, -10, -50, 0], otgW: [-4, 30, 100, 10, 100, 104, 16, -20, -30, -3], otg: [14, 20, 90, 0, 90, 30, 8, -24, -40, -7],
+  head: [44, 84, 94, 76, 90, 44, -6, -28, -42, -6],
   air: [-30, 120, 150, 160, 130, 60, 20, 30, -20, 0], down: [0, 100, 140, 150, 170, 14, -4, -8, -14, 0], held: [26, 10, 30, 0, 14, 10, -20, -10, -40, -4],
   block: [6, 80, 100, 10, 110, 34, -6, -26, -42, -6], ride: [24, 66, 70, 60, 68, 74, 0, 70, -6, 8], stomp: [-18, 150, 130, 170, 150, 96, 10, -10, -10, 2], win: [-8, 170, 178, 10, 60, 16, 0, -16, -8, 1],
 };
@@ -91,6 +95,8 @@ export function weapon(c, id, mode) {
   c.save(); c.lineJoin = c.lineCap = 'round'; c.strokeStyle = INK; c.lineWidth = 2;
   const box = (x, y, w, h, r, f) => { c.fillStyle = f; rr(c, x, y, w, h, r); c.fill(); c.stroke(); };
   const H = { cone: 26, sign: 40, bin: 32, pipe: 52, crate: 20, bike: 38, vend: 74 }[id];
+  if (id === 'moto') { if (mode === 'fly') c.translate(0, 14); motorbike(c, 0); c.restore(); return; }
+  if (id === 'bottle') { if (mode === 'ground') c.translate(0, -9); if (mode === 'hand') { c.translate(8, 0); c.rotate(Math.PI / 2); } bottle(c); c.restore(); return; }
   if (id === 'pipe') {
     if (mode === 'ground') { c.translate(-26, -3); } else if (mode === 'hand') c.translate(-10, 0); else c.translate(-26, 0);
     box(0, -3, 52, 6, 3, '#c9d3e0'); box(44, -4.5, 8, 9, 2, '#8f9bad'); c.restore(); return;

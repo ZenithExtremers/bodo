@@ -1,5 +1,5 @@
 // 数値はここに集める。公開のたびに VERSION と sw.js の VER を上げる
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
 export const BLOCK = 1150, DEPTH = 88, BOSS_EVERY = 4;
 
 export const HEROES = [
@@ -18,6 +18,12 @@ export const MOVES = {
   charge: { dur: .5, hit: .08, next: .4, range: 70, dmg: 24, kb: 330, up: 150, wind: 'roundW', pose: 'round', kind: 'kick', step: 260, big: 1, wide: 1, breaks: 1 },
   fly: { dur: .62, hit: .08, next: .6, range: 46, dmg: 18, kb: 270, up: 170, wind: 'flyW', pose: 'fly', kind: 'kick', step: 0, big: 1, breaks: 1 },
   knee: { dur: .28, hit: .09, next: .2, range: 40, dmg: 9, kb: 0, up: 0, wind: 'kneeW', pose: 'knee', kind: 'kick', step: 0 },
+  slide: { dur: .55, hit: .04, next: .5, act: .38, range: 40, dmg: 8, kb: 70, up: 120, wind: 'slide', pose: 'slide', kind: 'kick', step: 330, slide: 1, breaks: 1 },
+  otg: { dur: .4, hit: .15, next: .32, range: 44, dmg: 9, kb: 0, up: 0, wind: 'otgW', pose: 'otg', kind: 'kick', step: 20, otg: 1 },
+  wake: { dur: .42, hit: .1, next: .36, range: 46, dmg: 8, kb: 170, up: 130, wind: 'crouch', pose: 'round', kind: 'kick', step: 0, round: 1, breaks: 1 },
+  head: { dur: .34, hit: .12, next: .3, range: 40, dmg: 12, kb: 0, up: 0, wind: 'kneeW', pose: 'head', kind: 'punch', step: 0 },
+  jatk: { dur: 9, hit: 0, next: 9, range: 46, dmg: 10, kb: 110, up: 170, wind: 'jkick', pose: 'jkick', kind: 'kick', step: 0 },
+  bigswing: { dur: .6, hit: .2, next: .5, range: 0, dmg: 0, kb: 300, up: 210, wind: 'swingW', pose: 'swing', kind: 'weapon', step: 140, big: 1, wide: 1, breaks: 1 },
   swing: { dur: .42, hit: .15, next: .33, range: 60, dmg: 12, kb: 170, up: 110, wind: 'swingW', pose: 'swing', kind: 'weapon', step: 70, big: 1, wide: 1, breaks: 1 },
 };
 // ボスの体幹：体力の max 割のダメージで崩れて倒れる。倒れている間（down 秒）だけつかめる。flinch を超えて殴るとひるまず反撃する
@@ -28,8 +34,16 @@ export const THROWS = {
   far: { name: 'ぶん投げ', dmg: 14 },
   back: { name: 'バックドロップ', dur: .78, dmg: 30, r: 46, splash: 12 },
   pile: { name: '脳天落とし', dmg: 36, r: 92, splash: 14 },
+  air: { name: '空中投げ', dmg: 26, r: 60, splash: 10 },
   spin: { name: '大回転', dur: 1.25, dmg: 20, r: 74, splash: 10 },
 };
+// カウンター：敵の予告中に、スティックを敵と反対へ倒してから window 秒以内に「攻撃」
+export const COUNTER = { mult: 3.2, poise: .5, slow: .5, window: .32 };
+export const GUARD = { max: 40, regen: 14 };          // ガードの耐久と、1秒に戻る量
+export const RIDE = { bike: 235, moto: 320, fuel: 20, ram: { bike: 9, moto: 18 } };
+export const WALL = { dmg: 8 };                       // 壁バウンドで足すダメージ
+export const OTG = { elbow: 18 };                     // エルボードロップ
+export const BIGSWING = 2.2, DUO = 30;                // 武器のため攻撃の倍率／合体技のダメージ
 export const RAGE = { dur: 1.25, dmg: 11, hits: 4, range: 96 };
 
 // 武器：uses 振れる回数／swing 振る強さ／thr 投げる強さ／heavy 重い（頭の上に持ち、歩みが遅い）
@@ -40,6 +54,8 @@ export const WEAPONS = {
   pipe: { name: '鉄パイプ', uses: 8, swing: 14, thr: 16, range: 74, w: 16 },
   crate: { name: 'ビールケース', uses: 3, swing: 19, thr: 30, range: 56, w: 15 },
   bike: { name: '自転車', uses: 3, swing: 26, thr: 36, range: 80, w: 28, heavy: .8 },
+  bottle: { name: '空き瓶', uses: 1, swing: 9, thr: 16, range: 48, w: 7 },
+  moto: { name: 'バイク', uses: 1, swing: 0, thr: 40, range: 0, w: 30, heavy: 1, throwOnly: 1 },
   vend: { name: '自販機', uses: 1, swing: 70, thr: 70, range: 80, w: 24, heavy: .55, throwOnly: 1 },
 };
 
