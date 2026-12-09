@@ -1,5 +1,5 @@
 // 数値はここに集める。公開のたびに VERSION と sw.js の VER を上げる
-export const VERSION = '1.2.2';
+export const VERSION = '1.3.0';
 export const BLOCK = 1150, DEPTH = 88, BOSS_EVERY = 4;
 
 export const HEROES = [
@@ -46,6 +46,10 @@ export const OTG = { elbow: 18 };                     // エルボードロッ�
 export const BIGSWING = 2.2, DUO = 30;                // 武器のため攻撃の倍率／合体技のダメージ
 // 手ごたえ：shake 画面の揺れの強さ／stop 当たった瞬間に止まる秒数
 export const IMPACT = { throw: { shake: 13, stop: .15 }, pile: { shake: 17, stop: .2 }, land: { shake: 10, stop: .1 }, counter: { shake: 13, stop: .16 }, big: { shake: 9, stop: .1 }, ram: { shake: 9, stop: .09 }, motoRam: { shake: 13, stop: .13 } };
+// 武器の専用技：武器を持って「攻撃」を長押しして離す
+export const SPECIAL = { cone: 'コーンかぶせ', sign: '看板落とし', bin: 'ゴミ箱かぶせ', pipe: '三段突き', crate: 'ケース粉砕', bike: '車輪回し', drum: 'ドラム転がし', ladder: 'ハシゴ大回転', manhole: 'フリスビー', tire: 'はずみ投げ' };
+// 街の仕掛け：ガスボンベ（叩くと少しして爆発）、壁の自販機（叩くと缶ジュース、3本まで）、電柱（3回で倒れる）
+export const PROPS = { per: [1, 2], gas: { dmg: 32, r: 95, self: 10, fuse: .55 }, vend: { cans: 3, heal: 15 }, pole: { hp: 3, dmg: 30, len: 150 } };
 export const RAGE = { dur: 1.25, dmg: 11, hits: 4, range: 96 };
 
 // 武器：uses 振れる回数／swing 振る強さ／thr 投げる強さ／heavy 重い（頭の上に持ち、歩みが遅い）
@@ -56,6 +60,10 @@ export const WEAPONS = {
   pipe: { name: '鉄パイプ', uses: 8, swing: 14, thr: 16, range: 74, w: 16 },
   crate: { name: 'ビールケース', uses: 3, swing: 19, thr: 30, range: 56, w: 15 },
   bike: { name: '自転車', uses: 3, swing: 26, thr: 36, range: 80, w: 28, heavy: .8 },
+  drum: { name: 'ドラム缶', uses: 3, swing: 20, thr: 24, range: 58, w: 16, heavy: .75 },
+  ladder: { name: 'ハシゴ', uses: 5, swing: 14, thr: 18, range: 84, w: 30, both: 1 },
+  manhole: { name: 'マンホールの蓋', uses: 6, swing: 13, thr: 20, range: 54, w: 14, shield: 1 },
+  tire: { name: 'タイヤ', uses: 4, swing: 12, thr: 18, range: 54, w: 13, bounce: 2 },
   bottle: { name: '空き瓶', uses: 1, swing: 9, thr: 16, range: 48, w: 7 },
   moto: { name: 'バイク', uses: 1, swing: 0, thr: 40, range: 0, w: 30, heavy: 1, throwOnly: 1 },
   vend: { name: '自販機', uses: 1, swing: 70, thr: 70, range: 80, w: 24, heavy: .55, throwOnly: 1 },
