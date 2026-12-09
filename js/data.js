@@ -1,5 +1,5 @@
 // 数値はここに集める。公開のたびに VERSION と sw.js の VER を上げる
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 export const BLOCK = 1150, DEPTH = 88, BOSS_EVERY = 4;
 
 export const HEROES = [
@@ -19,6 +19,16 @@ export const MOVES = {
   fly: { dur: .62, hit: .08, next: .6, range: 46, dmg: 18, kb: 270, up: 170, wind: 'flyW', pose: 'fly', kind: 'kick', step: 0, big: 1, breaks: 1 },
   knee: { dur: .28, hit: .09, next: .2, range: 40, dmg: 9, kb: 0, up: 0, wind: 'kneeW', pose: 'knee', kind: 'kick', step: 0 },
   swing: { dur: .42, hit: .15, next: .33, range: 60, dmg: 12, kb: 170, up: 110, wind: 'swingW', pose: 'swing', kind: 'weapon', step: 70, big: 1, wide: 1, breaks: 1 },
+};
+// ボスの体幹：体力の max 割のダメージで崩れて倒れる。倒れている間（down 秒）だけつかめる。flinch を超えて殴るとひるまず反撃する
+export const POISE = { max: .3, heavy: 1.6, flinch: 34, guard: 1.7, down: 1.7, mad: .4 };
+// 投げ技：つかんでから、スティックの向き＋「つかむ」
+export const THROWS = {
+  slam: { name: '叩きつけ', dur: .62, dmg: 22, r: 50, splash: 7 },
+  far: { name: 'ぶん投げ', dmg: 14 },
+  back: { name: 'バックドロップ', dur: .78, dmg: 30, r: 46, splash: 12 },
+  pile: { name: '脳天落とし', dmg: 36, r: 92, splash: 14 },
+  spin: { name: '大回転', dur: 1.25, dmg: 20, r: 74, splash: 10 },
 };
 export const RAGE = { dur: 1.25, dmg: 11, hits: 4, range: 96 };
 
@@ -43,16 +53,17 @@ export const ENEMIES = {
   fat: { name: 'デカブツ', hp: 78, speed: 44, dmg: 15, reach: 50, wind: .75, cool: 2.4, color: '#e0708f', scale: 1.2, w: 12, from: 5, weight: 3, pts: 2.5, armor: 1, noGrab: 1 },
 };
 export const BOSSES = {
-  bike: { name: 'バイクの総長', hint: '突進をよけて壁にぶつけろ', hp: 300, speed: 92, dmg: 16, reach: 48, wind: .55, cool: 1.5, color: '#f4f0ff', scale: 1.12, w: 7, coat: '#7a1fa0' },
-  oyakata: { name: '巨漢の親方', hint: 'つかめない。重い物をぶつけろ', hp: 400, speed: 46, dmg: 18, reach: 60, wind: .75, cool: 1.8, color: '#e8a25c', scale: 1.5, w: 15, armor: 1 },
-  twinA: { name: '双子の用心棒', hint: '片方だけ残すと怒りだす', hp: 180, speed: 84, dmg: 11, reach: 46, wind: .48, cool: 1.6, color: '#4fe0d0', scale: 1.14, w: 7 },
-  bancho: { name: '鉄パイプの女番長', hint: '振りかぶりに強い技を当てるとパイプを落とす', hp: 290, speed: 112, dmg: 11, reach: 72, wind: .42, cool: 1.15, color: '#ff6fb0', scale: 1.08, w: 6, weapon: 'pipe' },
+  bike: { name: 'バイクの総長', hint: '突進をよけて壁にぶつけろ', hp: 370, speed: 98, dmg: 13, reach: 48, wind: .5, cool: 1.2, color: '#f4f0ff', scale: 1.12, w: 7, coat: '#7a1fa0' },
+  oyakata: { name: '巨漢の親方', hint: '立っている間はつかめない。重い物をぶつけろ', hp: 520, speed: 54, dmg: 20, reach: 62, wind: .68, cool: 1.4, color: '#e8a25c', scale: 1.5, w: 15, armor: 1 },
+  twinA: { name: '双子の用心棒', hint: '片方だけ残すと怒りだす', hp: 240, speed: 90, dmg: 11, reach: 46, wind: .45, cool: 1.35, color: '#4fe0d0', scale: 1.14, w: 7 },
+  bancho: { name: '鉄パイプの女番長', hint: '振りかぶりに強い技を当てるとパイプを落とす', hp: 390, speed: 116, dmg: 12, reach: 72, wind: .4, cool: 1, color: '#ff6fb0', scale: 1.08, w: 6, weapon: 'pipe' },
 };
 BOSSES.twinB = { ...BOSSES.twinA, color: '#ffb347' };
 export const BOSS_LIST = ['bike', 'oyakata', 'twin', 'bancho'];
 
 export const hpScale = b => 1 + .075 * (b - 1), dmgScale = b => 1 + .045 * (b - 1);
-export const bossEase = beaten => Math.min(1, .7 + .1 * beaten);  // 最初のボスほど弱くする（体力と攻撃）
+export const bossEase = beaten => Math.min(1.2, .8 + .1 * beaten);  // 体力。最初のボスほど低い
+export const bossPower = beaten => Math.min(1.15, .62 + .13 * beaten);  // 攻撃。最初のボスほど弱い
 export const waveSize = (b, two) => Math.round(Math.min(3 + b * .45, 12) * (two ? 1.5 : 1));
 
 export const SKILLS = [
