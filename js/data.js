@@ -1,5 +1,5 @@
 // 数値はここに集める。公開のたびに VERSION と sw.js の VER を上げる
-export const VERSION = '1.3.0';
+export const VERSION = '1.3.1';
 export const BLOCK = 1150, DEPTH = 88, BOSS_EVERY = 4;
 
 export const HEROES = [
